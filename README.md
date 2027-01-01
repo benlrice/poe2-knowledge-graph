@@ -46,6 +46,6 @@ It needs Python 3.9 or newer. The engine comes from the lab.
 | `benches.lua` | the test characters |
 | `graph.html` | the page `view` fills in |
 
-Changes go through pull requests: run `python tests/test_graph.py --lab PATH` first.
+Changes go through pull requests: run `python tests/test_reading.py` and `python tests/test_graph.py --lab PATH` first. When a sentence is read wrongly, add it to `tests/test_reading.py` before changing a rule.
 
 Not affiliated with Grinding Gear Games or Path of Building. Numbers are estimates until checked in the game.
