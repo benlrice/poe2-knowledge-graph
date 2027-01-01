@@ -55,7 +55,7 @@ SPENT = re.compile(r"\s*(?:is|are|was|were)?\s*(?:consumed|expended|spent|lost)\
 START = re.compile(r"^\s*(?:(?:your|you|placed|all|any|each|other|equipped|supported|allied|melee|ranged)\s+)*$", re.I)
 IMMUNE = re.compile(r"\b(?:immune|immunity|unaffected)\b[^,;]*$|^\s*(?:you )?cannot be $", re.I)
 MINE = re.compile(r"\b(?:while|when|if)\s+(?:you(?:'re| are| become| have been)\s+)?$", re.I)
-FILLER = re.compile(r"^(?:\s|up to|you|your|maximum|all|an?|additional|extra|more|of|the|to|one|any|[\d().%+-]+)*$", re.I)
+FILLER = re.compile(r"^(?:[\s\d().%+-]|up to|your?|maximum|all|any?|a|additional|extra|more|of|the|to|one)*$", re.I)
 # ailments and the like, which the game also uses as verbs: "chance to Shock", "enemies you Freeze"
 VERBS = {"shock", "ignite", "freeze", "chill", "poison", "bleeding", "electrocution", "daze", "maim", "withered", "wither", "stun", "heavy stun", "pin", "blind", "hinder", "slow", "intimidate", "impale", "curses"}
 SUFFER = {"shock", "ignite", "freeze", "chill", "poison", "bleeding", "electrocution", "daze", "maim", "stun", "heavy stun", "pin", "blind", "hinder", "slow", "curses"}
