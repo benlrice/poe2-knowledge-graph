@@ -7,9 +7,9 @@ Runs on the build lab of github.com/benlrice/poe2-skills, which brings the Path 
 
 The graph is built on your computer from Path of Building's data, in about three minutes, and is not part of this project.
 """
-import argparse, collections, hashlib, json, os, re, sqlite3, subprocess, sys, tempfile, time
+import argparse, collections, hashlib, itertools, json, os, re, sqlite3, subprocess, sys, tempfile, time
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 NEEDS_API = 1
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -41,7 +41,7 @@ FORMS = {"frozen": "freeze", "freezing": "freeze", "ignited": "ignite", "shocked
          "critical hit": "critical hits", "critically hit": "critical hits", "crit": "critical hits", "cursed": "curses", "curse": "curses", "marked": "mark", "pinned": "pin", "stunned": "stun", "heavy stunned": "heavy stun", "dazed": "daze",
          "parry": "parried", "impaled": "impale", "maimed": "maim", "hindered": "hinder", "slowed": "slow", "slows": "slow", "leeched": "leech", "culled": "culling strike", "cull": "culling strike", "warcry": "warcries", "blinded": "blind",
          "exposed": "exposure", "elemental exposure": "exposure", "fully broken armour": "armour break", "break armour": "armour break", "breaks armour": "armour break", "broken armour": "armour break", "armour broken": "armour break", "offering skill": "offerings",
-         "withered": "withered", "wither": "withered", "can wither": "withered", "wither effect": "withered", "intimidated": "intimidate", "consumes corpse": "corpses", "corpse": "corpses", "remnant": "remnants", "triggers": "trigger", "triggered": "trigger", "banner": "banner skills", "banners": "banner skills", "companion": "companions", "minion": "minions",
+         "withered": "withered", "wither": "withered", "withering": "withered", "can wither": "withered", "wither effect": "withered", "intimidated": "intimidate", "consumes corpse": "corpses", "corpse": "corpses", "remnant": "remnants", "triggers": "trigger", "triggered": "trigger", "banner": "banner skills", "banners": "banner skills", "companion": "companions", "minion": "minions",
          "totem": "totems", "aftershock": "aftershocks", "fissure": "fissures", "grenade": "grenades", "herald": "herald skills", "heralds": "herald skills", "armour fully broken": "armour break", "crit recently": "critical hits", "have exposure": "exposure", "infusion": "elemental infusions", "dex": "dexterity", "str": "strength", "int": "intelligence", "removable frenzy charge": "frenzy charge", "removable power charge": "power charge", "removable endurance charge": "endurance charge", "enemy in presence": "presence", "fire exposure": "exposure", "cold exposure": "exposure", "lightning exposure": "exposure"}
 # words that name a concept in the game's list but mean something ordinary in a sentence
 PLAIN = {"limit", "maximum", "power", "more", "increased", "level", "hit damage", "duration skills", "damage types", "isolated", "map", "feral", "historic", "jade", "invoke", "conduit", "fortune", "matching", "missions", "total", "chance", "base", "quality", "skills", "strikes"}
@@ -55,11 +55,11 @@ SPENT = re.compile(r"\s*(?:is|are|was|were)?\s*(?:consumed|expended|spent|lost)\
 START = re.compile(r"^\s*(?:(?:your|you|placed|all|any|each|other|equipped|supported|allied|melee|ranged)\s+)*$", re.I)
 IMMUNE = re.compile(r"\b(?:immune|immunity|unaffected)\b[^,;]*$|^\s*(?:you )?cannot be $", re.I)
 MINE = re.compile(r"\b(?:while|when|if)\s+(?:you(?:'re| are| become| have been)\s+)?$", re.I)
-FILLER = re.compile(r"^(?:[\s\d().%+-]|up to|your?|maximum|all|any?|a|additional|extra|more|of|the|to|one)*$", re.I)
+FILLER = re.compile(r"^(?:[\s\d().%+-]|up to|your?|maximum|all|any?|a|additional|extra|more|of|the|to|one|its|their|(?:life|mana) and)*$", re.I)
 # ailments and the like, which the game also uses as verbs: "chance to Shock", "enemies you Freeze"
 VERBS = {"shock", "ignite", "freeze", "chill", "poison", "bleeding", "electrocution", "daze", "maim", "withered", "wither", "stun", "heavy stun", "pin", "blind", "hinder", "slow", "intimidate", "impale", "curses"}
 SUFFER = {"shock", "ignite", "freeze", "chill", "poison", "bleeding", "electrocution", "daze", "maim", "stun", "heavy stun", "pin", "blind", "hinder", "slow", "curses"}
-GRANTS = {"parry": "Parry", "wither": "Withered", "withering presence": "Withered"}       # skills whose whole use is the term
+GRANTS = {"parry": "Parry", "wither": "Withered", "withering presence": "Withered", "life remnants": "Remnants", "mana remnants": "Remnants", "war banner": "Banner Skills", "defiance banner": "Banner Skills", "dread banner": "Banner Skills", "arcane parry": "Parry"}       # skills whose whole use is the term
 MAKES = r"gain|grant|generat|inflict|appl|creat|leav|caus|build|drop|regenerat|recover(?!y)|summon|trigger|produc|becom|convert|maintain"
 SPENDS = r"consum|expend|spend|sacrific|remov|los[es]|detonat|extract|shatter|destroy"
 NEEDS = r"per|while|if|against|when|whenever|each|from|with|near|to|during|on|until|by|have|has|of"
@@ -71,7 +71,10 @@ SKIP = {"skill data", "can perform skill while moving", "skill movement speed", 
 # Path of Building reads these wrongly or only in part (references/blind-spots.md), so their numbers need a warning of their own
 GAPS = {"impale": "PoB fixes Impale chance at 0, so anything that impales or extracts is worth more than it shows", "dark whispers": "PoB leaves out the curse magnitude from Dark Whispers", "squire": "PoB does not calculate the Squire",
         "subjugation": "PoB caps its exposure at 80%; the game stops at 50%", "coal stoker": "PoB skips \"all Elemental Resistances\" lines for it", "combo": "PoB needs Combo set by hand", "remnants": "PoB does not price remnants", "trigger": "PoB often cannot know how often a trigger fires", "glory": "PoB does not know how fast Glory builds",
-        "barrage": "PoB gives every attack the repeats; its cooldown allows about one in five at best", "pounce": "PoB counts every minion you could have as standing by the marked enemy", "mana tempest": "PoB keeps the storm up all the time"}
+        "barrage": "PoB gives every attack the repeats; its cooldown allows about one in five at best", "pounce": "PoB counts every minion you could have as standing by the marked enemy", "mana tempest": "PoB keeps the storm up all the time",
+        "mana battery": "PoB keeps the storm up all the time; it starts with a Mana Flask and lasts 8 seconds", "zerphi's infamy": "PoB boosts every use; each one needs 50 Glory, which is 1,000 Life spent on other skills"}
+# so much too high that they would fill any list of the best pairs
+INFLATED = {"barrage", "pounce", "mana tempest", "mana battery", "zerphi's infamy"}
 # a skill's internal stats name what it uses even where its text does not: War Banner's 100 Glory is only there
 USES = {"glory": "glory", "frenzy_charge": "frenzy charge", "power_charge": "power charge", "endurance_charge": "endurance charge", "power_or_endurance_charge": "endurance charge", "cold_infusion": "cold infusion", "fire_infusion": "fire infusion", "lightning_infusion": "lightning infusion",
         "freeze": "freeze", "shock": "shock", "ignite": "ignite", "chill": "chill", "maim": "maim", "parried": "parried", "parry": "parried", "corpse": "corpses", "rage": "rage", "fully_broken_armour": "armour break", "armour_break": "armour break", "darkness": "darkness", "ward": "runic ward",
@@ -137,6 +140,8 @@ class Concepts:
             if clause.startswith("--"):
                 continue        # the name of a part
             for m in self.pattern.finditer(clause):
+                if " (version: " in clause[:m.start()]:
+                    break           # the version's name, not what it does
                 name = self.fold(m[1])
                 rel = self.relation(clause, m, name)
                 if rel.endswith(" mine"):
@@ -163,8 +168,10 @@ class Concepts:
             return "needs"
         if PLUS.search(before) and not re.match(r"\s+costs?\b", after):
             return "scales" if re.search("aximum $", before) and (name in STOCK or name == "rage") else "makes"
-        if ROLL.search(before) or re.search(r"\bas (?:[Ee]xtra )?$", before) and name.endswith("damage"):
+        if ROLL.search(before) or re.search(r"\bas (?:[Ee]xtra )?$", before) and name.endswith("damage") or re.search(r"\bas [Ee]xtra (?:maximum )?$", before):
             return "makes"
+        if re.search(r"\bcosts? (?:significantly )?(?:more )?$", before, re.I):
+            return "spends"
         if re.match(r"\s*Triggered\b", m[1]) and re.search(r"\btimes $", before):
             return "needs"
         if SPENT.match(after) and not re.search(r"(?:reduced|less|no) $", before):
@@ -267,6 +274,8 @@ def node_of(index, r):
     if r.kind in ("mod", "desecrated", "corruption"):
         files = {"mod": ("Item", "Jewel"), "desecrated": ("Desecrated",), "corruption": ("Corruption",)}[r.kind]
         return next((index[k] for f in files if (k := ("shape", f, shape(r.name))) in index), None)
+    if r.kind == "version":
+        return index.get(("unique", name.split(" (")[0]))
     if r.kind == "item":
         return index.get(("unique", name.split(",")[0]))
     return index.get((r.kind, name))
@@ -348,7 +357,7 @@ def measure(index, name, file, state=None):
 
     def own(r):
         """A unique's gain over an empty slot. A weapon is compared with the rare: without one a caster keeps casting, which would flatter every weapon."""
-        was = gone.get(r.place) if r.kind == "unique" and not r.place.startswith("Weapon 1") else None
+        was = gone.get(r.place) if r.kind in ("unique", "version") and not r.place.startswith("Weapon 1") else None
         if not was or was.dps < -95 or was.ehp < -95:
             return r.dps, r.ehp
         return (((1 + r.dps / 100) / (1 + was.dps / 100)) - 1) * 100, (((1 + r.ehp / 100) / (1 + was.ehp / 100)) - 1) * 100
@@ -408,7 +417,7 @@ def reach(db):
 
 def impact_of(db, node, bench=None):
     """The best slot or use on each test character, leaving out those it cannot be used on."""
-    rows = db.execute("select bench, own_damage, own_health, how, waits, unread, damage, health, place from impact where node = ? and side = 'on' and kind != 'main' and own_damage > -99 and note != 'main skill lost'" + (" and bench = ?" if bench else "") + " order by own_damage + own_health desc", (node, bench) if bench else (node,)).fetchall()
+    rows = db.execute("select bench, own_damage, own_health, how, waits, unread, damage, health, place from impact where node = ? and side = 'on' and kind not in ('main', 'version') and own_damage > -99 and note != 'main skill lost'" + (" and bench = ?" if bench else "") + " order by own_damage + own_health desc", (node, bench) if bench else (node,)).fetchall()
     seen = set()
     return sorted((r for r in rows if not (r[0] in seen or seen.add(r[0]))), key=lambda r: -r[1])
 
@@ -446,7 +455,7 @@ def neighbours(db, node, limit=8):
             marks = ",".join("?" * len(other))
             apart = "and n.kind != 'gem'" if gem and names[c] in PRIVATE else ""
             hits = db.execute(f"""select n.id, n.kind, n.name, max(abs(coalesce(i.own_damage, 0)) + abs(coalesce(i.own_health, 0))) as size from link l join node n on n.id = l.node
-                left join impact i on i.node = n.id and i.side = 'on' and i.kind != 'main' and i.own_damage > -99 and i.note != 'main skill lost' where l.concept = ? and l.rel in ({marks}) and n.id != ? and n.kind not in ('concept', 'small', 'modifier', 'monster', 'quest') {apart}
+                left join impact i on i.node = n.id and i.side = 'on' and i.kind not in ('main', 'version') and i.own_damage > -99 and i.note != 'main skill lost' where l.concept = ? and l.rel in ({marks}) and n.id != ? and n.kind not in ('concept', 'small', 'modifier', 'monster', 'quest') {apart}
                 group by n.kind, n.name order by size desc""", (c, *other, node)).fetchall()
             if hits:
                 out.append((title, names[c], len(hits), hits[:limit]))
@@ -473,6 +482,14 @@ def ask(db, a):
     for bench, d, h, how, waits, bad, rd, rh, place in rows:
         still = abs(d) < 0.3 and abs(h) < 0.3 and not how
         print(f"{bench}\t" + ("unknown: PoB cannot read all of it" if still and (bad or unread) else f"damage {share(d)}\thealth {share(h)}\t{how[:160]}") + (f"\twaits on {waits}" if waits else "") + (f"\t{place}: damage {share(rd)}, health {share(rh)} instead of the rare" if kind == "unique" else ""))
+    versions = db.execute("select bench, name, own_damage, own_health, how from impact where node = ? and kind = 'version' and own_damage > -99" + (" and bench = ?" if a.bench else "") + " group by bench, name having max(own_damage + own_health) order by bench, own_damage + own_health desc", (node, a.bench) if a.bench else (node,)).fetchall()
+    if versions:
+        print("== its versions, each with only that choice on it")
+        for bench, mine in itertools.groupby(versions, key=lambda r: r[0]):
+            mine = list(mine)
+            if max(r[2] for r in mine) - min(r[2] for r in mine) < 0.3 and max(r[3] for r in mine) - min(r[3] for r in mine) < 0.3:
+                print(f"{bench}\tall {len(mine)} the same: damage {share(mine[0][2])}, health {share(mine[0][3])}"); continue
+            print(f"{bench}\t" + "; ".join(f"{n[len(name) + 2:-1]}: damage {share(d)}, health {share(h)}" for _, n, d, h, _ in mine[:4]) + (f"; {len(mine) - 4} more below these" if len(mine) > 4 else ""))
     print("== more together than apart")
     for bench, x, y, xd, yd, d, extra in db.execute("""select bench, a_name, b_name, a_damage, b_damage, damage, extra from pair where (a = ? or b = ?) and abs(extra) >= 1""" + (" and bench = ?" if a.bench else "") + " order by extra desc limit ?", (node, node) + ((a.bench,) if a.bench else ()) + (a.top,)):
         other, od, md = (y, yd, xd) if x.lower() == name.lower() else (x, xd, yd)
@@ -504,13 +521,17 @@ def pairs(db, a):
     """The strongest pairings on each test character."""
     for bench, in db.execute("select name from bench" + (" where name = ?" if a.bench else ""), (a.bench,) if a.bench else ()).fetchall():
         print("== " + bench)
-        uses, left = collections.Counter(), a.top
+        uses, left, hidden = collections.Counter(), a.top, set()
         for r in db.execute("select a_name, b_name, a_damage, b_damage, damage, extra, how from pair where bench = ? and damage > 3 and extra >= 1 order by extra desc", (bench,)):
             # one strong piece would fill the list with its partners; `graph ask` shows them all
+            if {r[0].lower(), r[1].lower()} & INFLATED:
+                hidden.update({r[0], r[1]} if r[0].lower() in INFLATED and r[1].lower() in INFLATED else {r[0] if r[0].lower() in INFLATED else r[1]}); continue
             if not left or max(uses[r[0]], uses[r[1]]) >= 2:
                 continue
             uses.update(r[:2]); left -= 1
             print(f"{r[5]:+.1f}%\t{r[0]} + {r[1]}\talone {share(r[2])} and {share(r[3])}, together {share(r[4])}")
+        if hidden:
+            print("(left out, because PoB rates them too high: " + ", ".join(sorted(hidden)) + ". `graph ask` shows their pairs)")
 
 
 def path(db, a):
@@ -545,7 +566,7 @@ def view(db, a):
     used = {c for _, _, c in links}
     terms = {i: [n, about[:700], GAPS.get(n, "")] for i, n, about in db.execute("select id, name, about from concept") if i in used}
     top = {}
-    for r in db.execute("select node, bench, round(own_damage, 1), round(own_health, 1), substr(how, 1, 140), waits, max(own_damage + own_health) from impact where side = 'on' and kind != 'main' and node is not null and own_damage > -99 and note != 'main skill lost' group by node, bench"):
+    for r in db.execute("select node, bench, round(own_damage, 1), round(own_health, 1), substr(how, 1, 140), waits, max(own_damage + own_health) from impact where side = 'on' and kind not in ('main', 'version') and node is not null and own_damage > -99 and note != 'main skill lost' group by node, bench"):
         if r[0] in nodes:
             top[r[0], r[1]] = r[:6]
     data = dict(private=sorted(PRIVATE), broad=sorted(BROAD), nodes=nodes, terms=terms, links=links, impact=list(top.values()), start=a.name or "Frenzy Charge", meta=dict(db.execute("select key, value from meta")),

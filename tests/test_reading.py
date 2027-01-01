@@ -58,10 +58,17 @@ CASES = [
     ("37 to 709 base Physical Damage", "makes", "physical damage"),
     ("Skills have +5 to Rage cost", "spends", "rage"),
     ("This Skill cannot cause Meta Skills to generate Rage", "blocks", "rage"),
+    ("A random Skill generates 50% of its maximum Glory when your Marks Activate", "makes", "glory"),
+    ("Lose 3% of maximum Life and Energy Shield when you use a Chaos Skill", "spends", "energy shield"),
+    ("Gain (4-6)% of maximum Mana as Extra maximum Energy Shield", "makes", "energy shield"),
+    ("Creates a Swarm of Withering Bloatflies every few seconds", "makes", "withered"),
+    ("Supported Minions deal more damage, but cost significantly more Rage", "spends", "rage"),
+    ("Grants Skill: Life Remnants", "makes", "remnants"),
+    ("30% increased Damage (version: Energy Shield)", None, "energy shield mentions"),
     ("Requires 100 Glory to use", "spends", "glory"),
 ]
 db = sqlite3.connect(":memory:"); db.executescript(graph.SCHEMA)
-terms = "Rage Glory Flasks Spears Shields Presence Exposure Ignite Freeze Shock Withered Minions Parried".split() + ["Cold Resistance", "Fire Resistance", "Energy Shield", "Physical Damage", "Cold Damage", "Banner Skills", "Armour Break"]
+terms = "Rage Glory Flasks Spears Shields Presence Exposure Ignite Freeze Shock Withered Minions Parried Remnants".split() + ["Cold Resistance", "Fire Resistance", "Energy Shield", "Physical Damage", "Cold Damage", "Banner Skills", "Armour Break"]
 words = graph.Concepts(db, [dict(kind="concept", name=t, text="a game term") for t in terms])
 failed = 0
 for text, rel, term in CASES:
