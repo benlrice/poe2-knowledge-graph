@@ -9,7 +9,7 @@ The graph is built on your computer from Path of Building's data, in about three
 """
 import argparse, collections, hashlib, json, os, re, sqlite3, subprocess, sys, tempfile, time
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 NEEDS_API = 1
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -29,9 +29,9 @@ def use(lab):
 
 # ------------------------------------------------------------------ the graph
 SCHEMA = """
-create table node(id integer primary key, kind text, name text, place text, text text, unread int, level text, assumes text);
+create table node(id integer primary key, kind text, name text, place text, text text, unread text, level text, assumes text);
 create table concept(id integer primary key, name text unique, about text);
-create table link(node int, rel text, concept int, how text, source text);   -- rel: makes, causes, spends, needs, scales, mentions. source: text, engine, stat, tag
+create table link(node int, rel text, concept int, how text, source text);   -- rel: makes, causes, spends, needs, scales, lowers, blocks, mentions. source: text, engine, stat, tag
 create table bench(name text primary key, skill text, damage real, health real, file text);
 create table impact(bench text, side text, kind text, place text, name text, node int, damage real, health real, how text, waits text, unread text, note text, own_damage real, own_health real);   -- own: a unique against an empty slot, so the item it replaces does not count
 create table pair(bench text, a int, b int, a_name text, b_name text, a_damage real, b_damage real, damage real, extra real, health real, extra_health real, how text);
@@ -41,24 +41,37 @@ FORMS = {"frozen": "freeze", "freezing": "freeze", "ignited": "ignite", "shocked
          "critical hit": "critical hits", "critically hit": "critical hits", "crit": "critical hits", "cursed": "curses", "curse": "curses", "marked": "mark", "pinned": "pin", "stunned": "stun", "heavy stunned": "heavy stun", "dazed": "daze",
          "parry": "parried", "impaled": "impale", "maimed": "maim", "hindered": "hinder", "slowed": "slow", "slows": "slow", "leeched": "leech", "culled": "culling strike", "cull": "culling strike", "warcry": "warcries", "blinded": "blind",
          "exposed": "exposure", "elemental exposure": "exposure", "fully broken armour": "armour break", "break armour": "armour break", "breaks armour": "armour break", "broken armour": "armour break", "armour broken": "armour break", "offering skill": "offerings",
-         "withered": "withered", "intimidated": "intimidate", "consumes corpse": "corpses", "corpse": "corpses", "remnant": "remnants", "triggers": "trigger", "triggered": "trigger", "banner": "banner skills", "banners": "banner skills", "companion": "companions", "minion": "minions",
+         "withered": "withered", "wither": "withered", "can wither": "withered", "wither effect": "withered", "intimidated": "intimidate", "consumes corpse": "corpses", "corpse": "corpses", "remnant": "remnants", "triggers": "trigger", "triggered": "trigger", "banner": "banner skills", "banners": "banner skills", "companion": "companions", "minion": "minions",
          "totem": "totems", "aftershock": "aftershocks", "fissure": "fissures", "grenade": "grenades", "herald": "herald skills", "heralds": "herald skills", "armour fully broken": "armour break", "crit recently": "critical hits", "have exposure": "exposure", "infusion": "elemental infusions", "dex": "dexterity", "str": "strength", "int": "intelligence", "removable frenzy charge": "frenzy charge", "removable power charge": "power charge", "removable endurance charge": "endurance charge", "enemy in presence": "presence", "fire exposure": "exposure", "cold exposure": "exposure", "lightning exposure": "exposure"}
 # words that name a concept in the game's list but mean something ordinary in a sentence
 PLAIN = {"limit", "maximum", "power", "more", "increased", "level", "hit damage", "duration skills", "damage types", "isolated", "map", "feral", "historic", "jade", "invoke", "conduit", "fortune", "matching", "missions", "total", "chance", "base", "quality", "skills", "strikes"}
 INSTEAD = re.compile(r"\binstead of\s+(?:your\s+)?$", re.I)       # "Gain Power Charges instead of Frenzy Charges" wants the Frenzy Charges
-NOT = re.compile(r"\b(?:cannot|can't|unable to|no longer|prevents?|never|do not|don't)\b[^,;]*$|\bno (?:inherent )?loss of $", re.I)
-PLUS = re.compile(r"^\s*\+?\(?-?[\d.]+(?:-[\d.]+\))?%? to (?:all |maximum )?$")
-MAKES = r"gain|grant|generat|inflict|appl|creat|leav|caus|build|drop|regenerat|recover|summon|trigger|produc|becom|convert|maintain"
+NOT = re.compile(r"\b(?:cannot|can't|unable to|no longer|prevents?|never|not|don't|without)\s+(?:\w+\s+){0,2}$", re.I)
+PLUS = re.compile(r"(?:^|\b(?:grants?|have|has|gains?)\s)\s*[+-]?\(?-?[\d.]+(?:-[\d.]+\))?%? to (?:all |[A-Za-z]*aximum |Total |(?:Fire|Cold|Lightning|Chaos|Elemental)(?:,| and)? )*$|^\+[\d.]+ $")
+ROLL = re.compile(r"\d\)? to \(?[\d.-]+\)? (?:base |added |additional )?$")                       # "Adds 5 to 10 Fire Damage"
+# "when you gain", "if it inflicts": the piece waits for that, whoever does it
+WHEN = re.compile(r"\b(?:when(?:ever)?|if|after|once|(?:each|every) time|for (?:each|every)|per)\s+(?:(?:you|you've|it|they|this|that|supported|skills?|an?|the|enem(?:y|ies)|allies|ally|minions?|have|has|had|are|is|been|also)\s+){0,5}$", re.I)
+SPENT = re.compile(r"\s*(?:is|are|was|were)?\s*(?:consumed|expended|spent|lost)\b|\s+you (?:consume|expend|spend)\b", re.I)
+START = re.compile(r"^\s*(?:(?:your|you|placed|all|any|each|other|equipped|supported|allied|melee|ranged)\s+)*$", re.I)
+IMMUNE = re.compile(r"\b(?:immune|immunity|unaffected)\b[^,;]*$|^\s*(?:you )?cannot be $", re.I)
+MINE = re.compile(r"\b(?:while|when|if)\s+(?:you(?:'re| are| become| have been)\s+)?$", re.I)
+FILLER = re.compile(r"^(?:\s|up to|you|your|maximum|all|an?|additional|extra|more|of|the|to|one|any|[\d().%+-]+)*$", re.I)
+# ailments and the like, which the game also uses as verbs: "chance to Shock", "enemies you Freeze"
+VERBS = {"shock", "ignite", "freeze", "chill", "poison", "bleeding", "electrocution", "daze", "maim", "withered", "wither", "stun", "heavy stun", "pin", "blind", "hinder", "slow", "intimidate", "impale", "curses"}
+SUFFER = {"shock", "ignite", "freeze", "chill", "poison", "bleeding", "electrocution", "daze", "maim", "stun", "heavy stun", "pin", "blind", "hinder", "slow", "curses"}
+GRANTS = {"parry": "Parry", "wither": "Withered", "withering presence": "Withered"}       # skills whose whole use is the term
+MAKES = r"gain|grant|generat|inflict|appl|creat|leav|caus|build|drop|regenerat|recover(?!y)|summon|trigger|produc|becom|convert|maintain"
 SPENDS = r"consum|expend|spend|sacrific|remov|los[es]|detonat|extract|shatter|destroy"
 NEEDS = r"per|while|if|against|when|whenever|each|from|with|near|to|during|on|until|by|have|has|of"
-CUE = re.compile(rf"\b(?:(?P<makes>(?:{MAKES})\w*)|(?P<spends>(?:{SPENDS})\w*|requires?(?= (?:an? )?\d))|(?P<full>(?:have|at|reach\w*) (?:your )?maximum)|(?P<needs>{NEEDS})|(?P<scales>increased|reduced|more|less|additional|extra|maximum))\b", re.I)
+CUE = re.compile(rf"\b(?:(?P<makes>(?:{MAKES})\w*)|(?P<spends>(?:{SPENDS})\w*|requires?(?= (?:an? )?\d))|(?P<full>(?:have|at|reach\w*) (?:your )?maximum)|(?P<needs>{NEEDS})|(?P<lowers>reduced|less)|(?P<scales>increased|more|additional|extra|maximum))\b", re.I)
 # terms the keyword list lumps together or leaves out
 TERMS = ["frenzy charge", "power charge", "endurance charge", "fire infusion", "cold infusion", "lightning infusion", "elemental infusion", "flames of chayula", "glory", "runic ward", "attack speed", "cast speed", "projectile speed", "area of effect", "cooldown recovery", "life regeneration", "mana regeneration", "life flask", "mana flask"]
 # the engine's own bookkeeping
 SKIP = {"skill data", "can perform skill while moving", "skill movement speed", "enemy modifier", "minion modifier", "extra skill mod", "extra aura effect", "melee weapon range", "unarmed range", "show average damage", "dps multiplier", "ally modifier", "granted passive", "extra skill"}
 # Path of Building reads these wrongly or only in part (references/blind-spots.md), so their numbers need a warning of their own
 GAPS = {"impale": "PoB fixes Impale chance at 0, so anything that impales or extracts is worth more than it shows", "dark whispers": "PoB leaves out the curse magnitude from Dark Whispers", "squire": "PoB does not calculate the Squire",
-        "subjugation": "PoB caps its exposure at 80%; the game stops at 50%", "coal stoker": "PoB skips \"all Elemental Resistances\" lines for it", "combo": "PoB needs Combo set by hand", "remnants": "PoB does not price remnants", "trigger": "PoB often cannot know how often a trigger fires", "glory": "PoB does not know how fast Glory builds"}
+        "subjugation": "PoB caps its exposure at 80%; the game stops at 50%", "coal stoker": "PoB skips \"all Elemental Resistances\" lines for it", "combo": "PoB needs Combo set by hand", "remnants": "PoB does not price remnants", "trigger": "PoB often cannot know how often a trigger fires", "glory": "PoB does not know how fast Glory builds",
+        "barrage": "PoB gives every attack the repeats; its cooldown allows about one in five at best", "pounce": "PoB counts every minion you could have as standing by the marked enemy", "mana tempest": "PoB keeps the storm up all the time"}
 # a skill's internal stats name what it uses even where its text does not: War Banner's 100 Glory is only there
 USES = {"glory": "glory", "frenzy_charge": "frenzy charge", "power_charge": "power charge", "endurance_charge": "endurance charge", "power_or_endurance_charge": "endurance charge", "cold_infusion": "cold infusion", "fire_infusion": "fire infusion", "lightning_infusion": "lightning infusion",
         "freeze": "freeze", "shock": "shock", "ignite": "ignite", "chill": "chill", "maim": "maim", "parried": "parried", "parry": "parried", "corpse": "corpses", "rage": "rage", "fully_broken_armour": "armour break", "armour_break": "armour break", "darkness": "darkness", "ward": "runic ward",
@@ -116,26 +129,68 @@ class Concepts:
         return self.ids[name]
 
     def read(self, text):
-        """(relation, concept, clause) for each game term in a piece's text. The nearest verb or preposition before the term decides."""
-        text = re.sub(r"\b(Breaks?|Broken)\s+(?:an additional )?\(?[\d-]*\)?\s*(?:\d+% (?:increased|more) )?Armour\b", "inflict Armour Break", text)
+        """(relation, term, clause) for each game term in a piece's text. tests/test_reading.py shows what each rule is for."""
+        text = re.sub(r"Grants Skill: (?:Level \S+ )?([^;]*)", lambda m: "grants " + GRANTS[m[1].strip().lower()] if m[1].strip().lower() in GRANTS else "", text)
+        text = re.sub(r"\b(?:Fully )?(?:Broken Armour|Armour (?:is |are )?(?:Fully )?Broken)\b", "Armour Break", text)
+        text = re.sub(r"\b(?:Fully )?Break(s|ing)?\s+(?:an additional )?\(?[\d-]*\)?\s*(?:\d+% (?:increased|more) )?Armour\b", r"inflict\1 Armour Break", text)
         for clause in re.split(r" ; |(?<=[a-z\d%])\. | / (?=[A-Z])|, (?=(?:and|but|causing|then)\b)", text):
+            if clause.startswith("--"):
+                continue        # the name of a part
             for m in self.pattern.finditer(clause):
-                cues = [c for c in CUE.finditer(clause[:m.start()])]
-                near = cues[-1] if cues and m.start() - cues[-1].end() < 45 else None
-                rel = {"full": "needs"}.get(near.lastgroup, near.lastgroup) if near else "mentions"
-                # "grants 3 more X", "consumes all of your X": a verb close before a filler word still decides
-                if rel in ("scales", "needs") and len(cues) > 1 and cues[-2].lastgroup in ("makes", "spends") and m.start() - cues[-2].end() < 30 and near.group().lower() not in ("per", "while", "if", "when", "against", "on"):
-                    rel = cues[-2].lastgroup
-                if re.match(r"\s*(?:is|are|was|were)?\s*(?:consumed|expended|spent|lost)\b|\s+costs?\b(?! efficiency)", clause[m.end():], re.I) and not re.search(r"(?:reduced|less|no) $", clause[:m.start()]):
-                    rel = "spends"
-                before = clause[:m.start()]
-                if INSTEAD.search(before):
-                    rel = "needs"
-                elif rel in ("makes", "spends") and NOT.search(before):
-                    rel = "blocks"
-                elif PLUS.match(before):
-                    rel = "makes"
-                yield rel, m[1].lower(), clause.strip()[:220]
+                name = self.fold(m[1])
+                rel = self.relation(clause, m, name)
+                if rel.endswith(" mine"):
+                    rel, name = rel[:-5], name + " on you"
+                yield rel, name, clause.strip()[:220]
+
+    def relation(self, clause, m, name):
+        before, after = clause[:m.start()], clause[m.end():]
+        if re.match(r"\s*(?:Cannot|Does not|Do not) support\b", clause, re.I):
+            return "mentions"
+        if name in SUFFER and IMMUNE.search(before):
+            return "blocks mine"
+        if name in SUFFER and MINE.search(before) and re.search(r"(?:ed|en|ing)$", m[1]):
+            return "needs mine"
+        if name in SUFFER and re.match(r"(?:, [A-Z]\w+| and [A-Z]\w+)* on you\b", after) and re.search(r"\bremoves? (?:all )?$", before, re.I):
+            return "blocks mine"
+        if re.search(r"\bloss of $", before):
+            return "blocks"         # "No Inherent loss of Rage"
+        if INSTEAD.search(before) or name == "presence" and re.search(r"\bin (?:your|their|its) $", before):
+            return "needs"
+        if name in VERBS and re.search(r"\bto $", before):
+            return "scales" if re.search(r"\b(?:increased|more)\b[^,;]* to $", before) else "lowers" if re.search(r"\b(?:reduced|less)\b[^,;]* to $", before) else "makes"
+        if name in VERBS and re.search(r"\byou $", before):
+            return "needs"
+        if PLUS.search(before) and not re.match(r"\s+costs?\b", after):
+            return "scales" if re.search("aximum $", before) and (name in STOCK or name == "rage") else "makes"
+        if ROLL.search(before) or re.search(r"\bas (?:[Ee]xtra )?$", before) and name.endswith("damage"):
+            return "makes"
+        if re.match(r"\s*Triggered\b", m[1]) and re.search(r"\btimes $", before):
+            return "needs"
+        if SPENT.match(after) and not re.search(r"(?:reduced|less|no) $", before):
+            return "needs" if re.search(r"\b(?:per|each|every|if|when|based on)\s+(?:[\w\d]+\s+){0,3}$", before) else "spends"
+        if re.match(r"\s+costs?\b(?! efficiency)", after):
+            return "lowers" if re.search(r"(?:reduced|less) $", before) else "spends"
+        cues = list(CUE.finditer(before))
+        near = cues[-1] if cues and m.start() - cues[-1].end() < 45 else None
+        if not near:
+            return "needs" if START.match(before) and re.match(r"\s+(?!does not|do not|cannot)[a-z]", after) else "blocks" if START.match(before) and re.match(r"\s+(?:does not|do not|cannot)", after) else "mentions"
+        act = next((c for c in reversed(cues) if c.lastgroup in ("makes", "spends")), None)
+        rel = {"full": "needs"}.get(near.lastgroup, near.lastgroup)
+        # "grants 3 more X", "consumes all of your X": the verb decides over the filler words after it
+        if act and act is not near and (FILLER.match(before[act.end():]) or rel in ("scales", "needs") and len(cues) > 1 and cues[-2] is act and m.start() - act.end() < 30 and near.group().lower() not in ("per", "while", "if", "when", "against", "on", "with", "from", "by")):
+            rel, near = act.lastgroup, act
+        if rel in ("makes", "spends"):
+            lead = before[:near.start()]
+            if re.match(r"\s*Supports\b[^,.;]*$", before):
+                return "needs"          # "Supports Skills which generate X"
+            if NOT.search(lead) or re.search(r"\bcannot cause\b[^,;]* to $", lead, re.I):
+                return "mentions" if re.search(r"\balready\s+$", lead) else "blocks"
+            if WHEN.search(lead) or re.search(r"\bwhile $", lead) or not lead.strip() and near.group().lower().endswith("ing"):
+                return "needs"
+            if re.search(r"\d\)?% of (?:your )?$", before) and re.match(r"\s*(?:taken )?as\b", after):
+                return "needs"          # "Gain 10% of Physical Damage as Extra ..."
+        return rel
 
 
 def entities(lines):
@@ -143,7 +198,7 @@ def entities(lines):
     for f in lines:
         if f[0] == "ENT":
             f += [""] * (8 - len(f))
-            out.append(dict(assumes="", stats=[], kind=f[2], name=f[3], place=f[4], text=f[5], unread=f[6] == "1", level=f[7], mods=[], tags=[]))
+            out.append(dict(assumes="", stats=[], kind=f[2], name=f[3], place=f[4], text=f[5], unread=f[6], level=f[7], mods=[], tags=[]))
         elif f[0] == "MOD":
             out[-1]["mods"].append(f[2:6] + [""] * (4 - len(f[2:6])))
         elif f[0] == "STAT":
@@ -171,11 +226,11 @@ def store(db, ents):
         if e["kind"] == "modifier":
             index.setdefault(("shape", e["place"].split(" ")[0], shape(e["name"])), i)
         if e["kind"] == "rune":
-            index.setdefault(("rune", e["name"].lower()), i)
+            index.setdefault(("rune", e["name"].lower(), e["place"].lower()), i)        # a rune does something else in each slot
         links = set()
         if e["kind"] != "monster":
-            for rel, name, clause in words_of.read(e["text"]):
-                if name != e["name"].lower():
+            for rel, name, clause in words_of.read(e["text"].split(" ; ", 1)[-1] if e["kind"] == "unique" else e["text"]):        # a unique starts with its base
+                if e["kind"] != "concept" or name != words_of.fold(e["name"]):
                     links.add((rel, words_of.get(name), clause, "text"))
         for name, how, value, needs in e["mods"]:
             plain = words(name.replace("Condition:", "").replace("Multiplier:", ""))
@@ -202,7 +257,9 @@ def store(db, ents):
 
 
 def node_of(index, r):
-    name = r.name.lower()
+    name = re.sub(r"#\d+$", "", r.name).lower()        # two pieces of one name
+    if r.kind == "rune":
+        return index.get(("rune", name, r.text.lower()), index.get(("rune", name)))
     if r.kind in ("skill", "main"):
         return index.get(("gem", name))
     if r.kind == "otherclass":
@@ -290,8 +347,8 @@ def measure(index, name, file, state=None):
     gone = {r.place: r for r in rows if r.side == "off" and r.kind == "item"}
 
     def own(r):
-        """A unique's gain over an empty slot. A weapon has no empty slot to compare with."""
-        was = gone.get(r.place) if r.kind == "unique" else None
+        """A unique's gain over an empty slot. A weapon is compared with the rare: without one a caster keeps casting, which would flatter every weapon."""
+        was = gone.get(r.place) if r.kind == "unique" and not r.place.startswith("Weapon 1") else None
         if not was or was.dps < -95 or was.ehp < -95:
             return r.dps, r.ehp
         return (((1 + r.dps / 100) / (1 + was.dps / 100)) - 1) * 100, (((1 + r.ehp / 100) / (1 + was.ehp / 100)) - 1) * 100
@@ -367,7 +424,10 @@ def spread(db, node, bench=None):
         return "not measured"
     d, h = [r[1] for r in rows], [r[2] for r in rows]
     if max(map(abs, d + h)) < 0.3:
-        return "unknown: PoB cannot read all of it" if any(r[5] for r in rows) else "no effect measured" + (", waits on " + rows[0][4] if rows[0][4] else "")
+        unread, assumes = db.execute("select unread, assumes from node where id = ?", (node,)).fetchone()
+        if "leaves off" in (assumes or ""):
+            return "PoB leaves it off until the build sets: " + assumes.split("sets it: ", 1)[-1]
+        return "unknown: PoB cannot read all of it" if unread or any(r[5] for r in rows) else "no effect measured" + (", waits on " + rows[0][4] if rows[0][4] else "")
     return f"damage {middle(d):+.0f}% ({min(d):+.0f} to {max(d):+.0f}), health {middle(h):+.0f}% on {len(rows)} test character(s)"
 
 
@@ -396,10 +456,12 @@ def neighbours(db, node, limit=8):
 def ask(db, a):
     node, kind, name = pick(db, a.name)
     text, unread, assumes = db.execute("select text, unread, assumes from node where id = ?", (node,)).fetchone()
-    print(f"{name} ({kind})" + (" partly UNREAD by PoB" if unread else "")); print("  " + text[:700])
+    print(f"{name} ({kind})" + (" partly UNREAD by PoB" if unread == "1" else "")); print("  " + text[:700])
+    if unread and unread != "1":
+        print("  PoB HAS NO RULE FOR: " + unread[:400])
     if assumes:
         print("  PoB SETTINGS: it " + assumes)
-    about = {c for c, in db.execute("select distinct c.name from link l join concept c on c.id = l.concept where l.node = ? and l.rel in ('makes', 'spends', 'needs', 'blocks')", (node,))} | {name.lower()}
+    about = {c for c, in db.execute("select distinct c.name from link l join concept c on c.id = l.concept where l.node = ? and l.rel in ('makes', 'spends', 'needs', 'blocks', 'lowers')", (node,))} | {name.lower()}
     for gap in sorted(about & set(GAPS)):
         print("  KNOWN GAP: " + GAPS[gap])
     print("== measured impact, added alone")
@@ -407,7 +469,7 @@ def ask(db, a):
     if not rows:
         print("no test character could use it" if db.execute("select 1 from impact where node = ?", (node,)).fetchone() else "not measured")
     if kind == "unique" and rows:
-        print("(a unique is compared with an empty slot; the last column compares it with the plain rare it replaced)")
+        print("(a unique is compared with an empty slot, a weapon with the rare. What moved, and the last column, are against the rare it replaced)")
     for bench, d, h, how, waits, bad, rd, rh, place in rows:
         still = abs(d) < 0.3 and abs(h) < 0.3 and not how
         print(f"{bench}\t" + ("unknown: PoB cannot read all of it" if still and (bad or unread) else f"damage {share(d)}\thealth {share(h)}\t{how[:160]}") + (f"\twaits on {waits}" if waits else "") + (f"\t{place}: damage {share(rd)}, health {share(rh)} instead of the rare" if kind == "unique" else ""))
@@ -428,7 +490,9 @@ def term(db, a):
         print("  KNOWN GAP: " + GAPS[hit[1]])
     if hit[1] in PRIVATE:
         print("  Every skill fills its own pool: a skill below feeds only itself.")
-    for rel in ("makes", "causes", "spends", "needs", "scales", "blocks"):
+    if db.execute("select 1 from concept where name = ?", (hit[1] + " on you",)).fetchone():
+        print(f"  Below is {hit[1]} on enemies. For your own, ask `graph term \"{hit[1]} on you\"`.")
+    for rel in ("makes", "causes", "spends", "needs", "scales", "lowers", "blocks"):
         rows = db.execute("""select n.id, n.kind, n.name, max(l.how) from link l join node n on n.id = l.node where l.concept = ? and l.rel = ? and n.kind not in ('concept', 'small', 'modifier', 'monster') group by n.kind, n.name""", (hit[0], rel)).fetchall()
         rows = sorted(((max([abs(x[1]) + abs(x[2]) for x in impact_of(db, r[0], a.bench)] or [0]), r) for r in rows), key=lambda x: (-x[0], x[1][2]))
         print(f"== {rel} it: {len(rows)}")
