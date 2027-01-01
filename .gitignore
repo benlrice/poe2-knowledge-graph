@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+# built on each computer, never shared
+*.db
+*.gexf
+poe2-graph.html
+/lab/

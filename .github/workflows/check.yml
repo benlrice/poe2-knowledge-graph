@@ -1,0 +1,48 @@
+name: Check
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+env:
+  # the version of poe2-skills whose build lab runs the engine here
+  LAB_REF: 4349d19855d33ca337ee0ef2efb955728ca276c8
+
+jobs:
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: benlrice/poe2-skills
+        ref: ${{ env.LAB_REF }}
+        path: lab
+        persist-credentials: false
+
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.9"
+
+    - name: Path of Building's engine
+      run: |
+        python lab/skills/poe2-build-lab/scripts/pob.py setup
+        python lab/skills/poe2-build-lab/scripts/pob.py luajit
+
+    - name: Test
+      run: python tests/test_graph.py --lab lab/skills/poe2-build-lab/scripts
+
+    - name: Measure one test character
+      run: |
+        python graph.py --lab lab/skills/poe2-build-lab/scripts build --bench spell --db spell.db
+        python graph.py --lab lab/skills/poe2-build-lab/scripts pairs --db spell.db | grep "alone"
