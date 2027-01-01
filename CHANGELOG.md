@@ -11,6 +11,7 @@ An independent check read 238 links against the game text and found about one in
 - **Gems say what is missing**: the lines Path of Building has no rule for are quoted, and a gem like that is no longer called worthless.
 - **Weapons** are compared with the rare only. Against an empty hand every caster weapon looked good.
 - **Runes** are measured for the slot they sit in.
+- **Repeatable**: two builds of the same version now give the same graph.
 - **Supports of one family** are no longer paired, since they cannot be linked together.
 
 ## 0.1.0
