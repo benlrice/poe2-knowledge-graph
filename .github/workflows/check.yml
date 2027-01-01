@@ -11,7 +11,7 @@ permissions:
 
 env:
   # the version of poe2-skills whose build lab runs the engine here
-  LAB_REF: 4349d19855d33ca337ee0ef2efb955728ca276c8
+  LAB_REF: 2b874b511eac3214fd776d04517a3d6c3f1f98b1
 
 jobs:
 
