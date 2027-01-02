@@ -9,7 +9,7 @@ The graph is built on your computer from Path of Building's data, in about three
 """
 import argparse, collections, hashlib, itertools, json, os, re, sqlite3, subprocess, sys, tempfile, time
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 NEEDS_API = 1
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -46,8 +46,9 @@ FORMS = {"frozen": "freeze", "freezing": "freeze", "ignited": "ignite", "shocked
 # words that name a concept in the game's list but mean something ordinary in a sentence
 PLAIN = {"limit", "maximum", "power", "more", "increased", "level", "hit damage", "duration skills", "damage types", "isolated", "map", "feral", "historic", "jade", "invoke", "conduit", "fortune", "matching", "missions", "total", "chance", "base", "quality", "skills", "strikes"}
 INSTEAD = re.compile(r"\binstead of\s+(?:your\s+)?$", re.I)       # "Gain Power Charges instead of Frenzy Charges" wants the Frenzy Charges
-NOT = re.compile(r"\b(?:cannot|can't|unable to|no longer|prevents?|never|not|don't|without)\s+(?:\w+\s+){0,2}$", re.I)
-PLUS = re.compile(r"(?:^|\b(?:grants?|have|has|gains?)\s)\s*[+-]?\(?-?[\d.]+(?:-[\d.]+\))?%? to (?:all |[A-Za-z]*aximum |Total |(?:Fire|Cold|Lightning|Chaos|Elemental)(?:,| and)? )*$|^\+[\d.]+ $")
+NOT = re.compile(r"\b(?:cannot|can't|unable to|no longer|prevents?|never|not|don't|doesn't|without)\s+(?:\w+\s+){0,2}$", re.I)
+PLUS = re.compile(r"(?:^|\b(?:grants?|have|has|gains?)\s)\s*[+-]?\(?-?[\d.]+(?:-[\d.]+\))?%? to (?:all |[A-Za-z]*aximum |Total |(?:Fire|Cold|Lightning|Chaos|Elemental|Strength|Dexterity|Intelligence)(?:,| and)? )*$|^\+[\d.]+ $")
+MINUS = re.compile(r"(?:^|\s)-\(?[\d.]+(?:-[\d.]+\))?%? to [^;]*$")                    # "-(40-30)% to Lightning Resistance"
 ROLL = re.compile(r"\d\)? to \(?[\d.-]+\)? (?:base |added |additional )?$")                       # "Adds 5 to 10 Fire Damage"
 # "when you gain", "if it inflicts": the piece waits for that, whoever does it
 WHEN = re.compile(r"\b(?:when(?:ever)?|if|after|once|(?:each|every) time|for (?:each|every)|per)\s+(?:(?:you|you've|it|they|this|that|supported|skills?|an?|the|enem(?:y|ies)|allies|ally|minions?|have|has|had|are|is|been|also)\s+){0,5}$", re.I)
@@ -56,11 +57,17 @@ START = re.compile(r"^\s*(?:(?:your|you|placed|all|any|each|other|equipped|suppo
 IMMUNE = re.compile(r"\b(?:immune|immunity|unaffected)\b[^,;]*$|^\s*(?:you )?cannot be $", re.I)
 MINE = re.compile(r"\b(?:while|when|if)\s+(?:you(?:'re| are| become| have been)\s+)?$", re.I)
 FILLER = re.compile(r"^(?:[\s\d().%+-]|up to|your?|maximum|all|any?|a|additional|extra|more|of|the|to|one|its|their|(?:life|mana) and)*$", re.I)
+# "Convert 100% of Energy Shield to Mana", "100% of Cold Damage Converted to Lightning Damage": the first is used up, the second is made
+LOST = re.compile(r"\bconverts?\s+(?:\(?[\d.-]+\)?% of |all )?(?:your |maximum )*$", re.I)
+TURNED = re.compile(r"\s*(?:Rating )?converted to\b", re.I)
+INTO = re.compile(r"\bconvert(?:s|ed)?\b[^;]*\bto (?:maximum )?$", re.I)
+WHICH = re.compile(r"(?:^\s*(?:[A-Z][\w-]* ){0,2}|\b(?:of|with|from|socket) (?:[A-Z][\w-]* ){0,2})(?:[Ss]kills|Spells|Attacks|Hits|Totems|Minions) (?:which|that) $")         # "Skills which create Fissures deal more damage"
+ON_YOU = re.compile(r"(?:\s+(?:duration|inflicted))*\s+on you\b", re.I)
 # ailments and the like, which the game also uses as verbs: "chance to Shock", "enemies you Freeze"
 VERBS = {"shock", "ignite", "freeze", "chill", "poison", "bleeding", "electrocution", "daze", "maim", "withered", "wither", "stun", "heavy stun", "pin", "blind", "hinder", "slow", "intimidate", "impale", "curses"}
 SUFFER = {"shock", "ignite", "freeze", "chill", "poison", "bleeding", "electrocution", "daze", "maim", "stun", "heavy stun", "pin", "blind", "hinder", "slow", "curses"}
 GRANTS = {"parry": "Parry", "wither": "Withered", "withering presence": "Withered", "life remnants": "Remnants", "mana remnants": "Remnants", "war banner": "Banner Skills", "defiance banner": "Banner Skills", "dread banner": "Banner Skills", "arcane parry": "Parry"}       # skills whose whole use is the term
-MAKES = r"gain|grant|generat|inflict|appl|creat|leav|caus|build|drop|regenerat|recover(?!y)|summon|trigger|produc|becom|convert|maintain"
+MAKES = r"gain|spawn|grant|generat|inflict|appl|creat|leav|caus|build|drop|regenerat|recover(?!y)|summon|trigger|produc|becom|convert|maintain"
 SPENDS = r"consum|expend|spend|sacrific|remov|los[es]|detonat|extract|shatter|destroy"
 NEEDS = r"per|while|if|against|when|whenever|each|from|with|near|to|during|on|until|by|have|has|of"
 CUE = re.compile(rf"\b(?:(?P<makes>(?:{MAKES})\w*)|(?P<spends>(?:{SPENDS})\w*|requires?(?= (?:an? )?\d))|(?P<full>(?:have|at|reach\w*) (?:your )?maximum)|(?P<needs>{NEEDS})|(?P<lowers>reduced|less)|(?P<scales>increased|more|additional|extra|maximum))\b", re.I)
@@ -136,6 +143,8 @@ class Concepts:
         text = re.sub(r"Grants Skill: (?:Level \S+ )?([^;]*)", lambda m: "grants " + GRANTS[m[1].strip().lower()] if m[1].strip().lower() in GRANTS else "", text)
         text = re.sub(r"\b(?:Fully )?(?:Broken Armour|Armour (?:is |are )?(?:Fully )?Broken)\b", "Armour Break", text)
         text = re.sub(r"\b(?:Fully )?Break(s|ing)?\s+(?:an additional )?\(?[\d-]*\)?\s*(?:\d+% (?:increased|more) )?Armour\b", r"inflict\1 Armour Break", text)
+        text = re.sub(r"\bOf The (?=[A-Z])", "of the ", text)
+        text = re.sub(r"\binstead of (Fire|Cold|Lightning)(?= [;/]|\s*$)", r"instead of \1 Infusion", text) if "Infusion Remnants" in text else text
         for clause in re.split(r" ; |(?<=[a-z\d%])\. | / (?=[A-Z])|, (?=(?:and|but|causing|then)\b)", text):
             if clause.startswith("--"):
                 continue        # the name of a part
@@ -143,6 +152,8 @@ class Concepts:
                 if " (version: " in clause[:m.start()]:
                     break           # the version's name, not what it does
                 name = self.fold(m[1])
+                if name == "spirit" and re.match(r"s? of (?:the )?[A-Z]", clause[m.end():]) or name == "armour" and clause[:m.start()].endswith("Body "):
+                    continue        # Spirit of Ngamahu and Body Armour are not the resource or the stat
                 rel = self.relation(clause, m, name)
                 if rel.endswith(" mine"):
                     rel, name = rel[:-5], name + " on you"
@@ -152,14 +163,23 @@ class Concepts:
         before, after = clause[:m.start()], clause[m.end():]
         if re.match(r"\s*(?:Cannot|Does not|Do not) support\b", clause, re.I):
             return "mentions"
+        if name == "attributes" and re.match(r"\s+requirements?\b", after, re.I):
+            return "mentions"
+        if name in SUFFER and ON_YOU.match(after) and not re.search(r"\bremoves? (?:all |an? )?$", before, re.I):
+            return ("blocks" if re.search(r"\bcannot\b[^,;]*$", before, re.I) else "lowers" if re.search(r"\b(?:reduced|less)\b[^,;]*$", before) else "makes" if re.search(r"\binflicts?\b[^,;]*$", before, re.I) else "needs") + " mine"
         if name in SUFFER and IMMUNE.search(before):
             return "blocks mine"
         if name in SUFFER and MINE.search(before) and re.search(r"(?:ed|en|ing)$", m[1]):
             return "needs mine"
-        if name in SUFFER and re.match(r"(?:, [A-Z]\w+| and [A-Z]\w+)* on you\b", after) and re.search(r"\bremoves? (?:all )?$", before, re.I):
+        if name in SUFFER and re.match(r"(?:, [A-Z]\w+| and [A-Z]\w+)* on you\b", after) and re.search(r"\bremoves? (?:all |an? )?$", before, re.I):
             return "blocks mine"
         if re.search(r"\bloss of $", before):
             return "blocks"         # "No Inherent loss of Rage"
+        if not re.match(r"\s+costs?\b", after):
+            if LOST.search(before) and re.search(r"\bto\b", after) or TURNED.match(after):
+                return "spends"
+            if INTO.search(before):
+                return "mentions" if re.search(r"\bRequirements to $", before) else "makes"
         if INSTEAD.search(before) or name == "presence" and re.search(r"\bin (?:your|their|its) $", before):
             return "needs"
         if name in VERBS and re.search(r"\bto $", before):
@@ -167,7 +187,7 @@ class Concepts:
         if name in VERBS and re.search(r"\byou $", before):
             return "needs"
         if PLUS.search(before) and not re.match(r"\s+costs?\b", after):
-            return "scales" if re.search("aximum $", before) and (name in STOCK or name == "rage") else "makes"
+            return "lowers" if MINUS.search(before) else "scales" if re.search("aximum $", before) and (name in STOCK or name == "rage") else "makes"
         if ROLL.search(before) or re.search(r"\bas (?:[Ee]xtra )?$", before) and name.endswith("damage") or re.search(r"\bas [Ee]xtra (?:maximum )?$", before):
             return "makes"
         if re.search(r"\bcosts? (?:significantly )?(?:more )?$", before, re.I):
@@ -185,10 +205,14 @@ class Concepts:
         act = next((c for c in reversed(cues) if c.lastgroup in ("makes", "spends")), None)
         rel = {"full": "needs"}.get(near.lastgroup, near.lastgroup)
         # "grants 3 more X", "consumes all of your X": the verb decides over the filler words after it
-        if act and act is not near and (FILLER.match(before[act.end():]) or rel in ("scales", "needs") and len(cues) > 1 and cues[-2] is act and m.start() - act.end() < 30 and near.group().lower() not in ("per", "while", "if", "when", "against", "on", "with", "from", "by")):
+        if act and act is not near and (FILLER.match(before[act.end():]) or rel in ("scales", "needs") and len(cues) > 1 and cues[-2] is act and m.start() - act.end() < 30 and near.group().lower() not in ("per", "while", "if", "when", "against", "on", "with", "from", "by") and not (rel == "scales" and re.search(r"%\s*$", before[:near.start()]))):
             rel, near = act.lastgroup, act
         if rel in ("makes", "spends"):
             lead = before[:near.start()]
+            if re.search(r"\b(?:which|that) (?:doesn't|don't|does not|do not) $", lead):
+                return "mentions"
+            if WHICH.search(lead) or name == "allies" and not near.group().lower().startswith("summon"):
+                return "needs"          # granting something to allies takes allies
             if re.match(r"\s*Supports\b[^,.;]*$", before):
                 return "needs"          # "Supports Skills which generate X"
             if NOT.search(lead) or re.search(r"\bcannot cause\b[^,;]* to $", lead, re.I):
@@ -230,6 +254,7 @@ def store(db, ents):
         e["id"] = i
         db.execute("insert into node values (?,?,?,?,?,?,?,?)", (i, e["kind"], e["name"], e["place"], e["text"], e["unread"], e["level"], e["assumes"]))
         index.setdefault((e["kind"], e["name"].lower()), i)
+        index.setdefault((e["kind"], e["name"].lower(), e["text"]), i)        # two notables are called Devastation
         if e["kind"] == "modifier":
             index.setdefault(("shape", e["place"].split(" ")[0], shape(e["name"])), i)
         if e["kind"] == "rune":
@@ -243,8 +268,16 @@ def store(db, ents):
             plain = words(name.replace("Condition:", "").replace("Multiplier:", ""))
             if plain in SKIP or not plain:
                 continue
-            lower = value.startswith("-")
-            links.add(("lowers" if lower else "makes" if how in ("BASE", "FLAG", "LIST", "OVERRIDE") else "scales", words_of.get(plain), f"{name} {how} {value}", "engine"))
+            if how == "OVERRIDE" and plain.endswith(" doubled"):
+                plain, how = plain[:-8], "MORE"
+            turn = re.match(r"(Skill)?(\w+)ConvertTo(\w+)$", name)
+            if turn:        # a skill's own conversion needs the damage it starts from; a passive's uses up the stat
+                start, end = words(turn[2]), words(turn[3])
+                end += next((kind for kind in (" damage", " max res", " res") if start.endswith(kind.strip())), "")
+                links |= {("needs" if turn[1] else "spends", words_of.get(start), f"{name} {how} {value}", "engine"), ("makes", words_of.get(end), f"{name} {how} {value}", "engine")}
+            lower = value.startswith("-") or how == "OVERRIDE" and (value == "0" or name == "Life")        # "You have no Spirit", "Maximum Life is 1"
+            if not turn:
+                links.add(("lowers" if lower else "makes" if how in ("BASE", "FLAG", "LIST", "OVERRIDE") else "scales", words_of.get(plain), f"{name} {how} {value}", "engine"))
             for need in filter(None, needs.split(",")):
                 if not need.startswith("T:") and need[2:] != "nil":
                     links.add(("needs", words_of.get(words(need[2:])), f"{name} {how} {value} reads {need[2:]}", "engine"))
@@ -278,12 +311,12 @@ def node_of(index, r):
         return index.get(("unique", name.split(" (")[0]))
     if r.kind == "item":
         return index.get(("unique", name.split(",")[0]))
-    return index.get((r.kind, name))
+    return index.get((r.kind, name, r.text.replace(" (no anoint)", "")), index.get((r.kind, name)))
 
 
 def label(r):
     """A setting by the words Path of Building shows for it."""
-    return re.sub(r"\s*:?\s*$", "", r.text) + " (setting)" if r.kind == "config" and r.text else r.name
+    return re.sub(r"\s*:?\s*$", "", r.text) + " (setting)" if r.kind == "config" and r.text else re.sub(r"#\d+$", "", r.name)
 
 
 PARTNERS = {"notable", "ascendancy", "keystone", "support", "skill", "unique", "config", "otherclass"}
@@ -464,6 +497,12 @@ def neighbours(db, node, limit=8):
 
 def ask(db, a):
     node, kind, name = pick(db, a.name)
+    tell(db, a, node, kind, name)
+    for other, in db.execute("select id from node where kind = ? and name = ? and id != ?", (kind, name, node)).fetchall() if kind in ("notable", "keystone", "ascendancy") else ():
+        print("\n-- another piece of the same name --"); tell(db, a, other, kind, name)
+
+
+def tell(db, a, node, kind, name):
     text, unread, assumes = db.execute("select text, unread, assumes from node where id = ?", (node,)).fetchone()
     print(f"{name} ({kind})" + (" partly UNREAD by PoB" if unread == "1" else "")); print("  " + text[:700])
     if unread and unread != "1":
@@ -491,9 +530,13 @@ def ask(db, a):
                 print(f"{bench}\tall {len(mine)} the same: damage {share(mine[0][2])}, health {share(mine[0][3])}"); continue
             print(f"{bench}\t" + "; ".join(f"{n[len(name) + 2:-1]}: damage {share(d)}, health {share(h)}" for _, n, d, h, _ in mine[:4]) + (f"; {len(mine) - 4} more below these" if len(mine) > 4 else ""))
     print("== more together than apart")
-    for bench, x, y, xd, yd, d, extra in db.execute("""select bench, a_name, b_name, a_damage, b_damage, damage, extra from pair where (a = ? or b = ?) and abs(extra) >= 1""" + (" and bench = ?" if a.bench else "") + " order by extra desc limit ?", (node, node) + ((a.bench,) if a.bench else ()) + (a.top,)):
+    shown = {}
+    for bench, x, y, xd, yd, d, extra in db.execute("""select bench, a_name, b_name, a_damage, b_damage, damage, extra from pair where (a = ? or b = ?) and abs(extra) >= 1""" + (" and bench = ?" if a.bench else "") + " order by extra desc", (node, node) + ((a.bench,) if a.bench else ())):
         other, od, md = (y, yd, xd) if x.lower() == name.lower() else (x, xd, yd)
-        print(f"{bench}\t{other}\talone {share(md)} and {share(od)}, together {share(d)}: {extra:+.1f}% from the pairing")
+        setting = other.endswith(SETTING)
+        shown.setdefault((bench, setting or other, *(round(v, 1) for v in (md, od, d, extra))), []).append(other)
+    for (bench, _, md, od, d, extra), others in list(shown.items())[:a.top]:
+        print(f"{bench}\t{one_of(others)}\talone {share(md)} and {share(od)}, together {share(d)}: {extra:+.1f}% from the pairing")
     for title, term, count, hits in neighbours(db, node, a.top):
         print(f"== {title} {term}: {count} pieces"); print("; ".join(f"{n} ({k}{f', {s:.0f}%' if s >= 1 else ''})" for _, k, n, s in hits))
 
@@ -517,19 +560,36 @@ def term(db, a):
             print(f"{name}\t{kind}\t{spread(db, node, a.bench)}\t{how[:150]}")
 
 
+SETTING = " (setting)"
+
+
+def one_of(names):
+    """Settings that do the same, such as Chilled and Chilled Ground, as one."""
+    names = sorted(set(names), key=lambda n: (not n.startswith("Is the enemy"), len(n), n))
+    return names[0] + (f", or {len(names) - 1} more settings that do the same" if len(names) > 1 else "")
+
+
 def pairs(db, a):
-    """The strongest pairings on each test character."""
+    """The strongest pairings on each test character: first two pieces, then a piece and a state the build has to cause."""
     for bench, in db.execute("select name from bench" + (" where name = ?" if a.bench else ""), (a.bench,) if a.bench else ()).fetchall():
-        print("== " + bench)
-        uses, left, hidden = collections.Counter(), a.top, set()
-        for r in db.execute("select a_name, b_name, a_damage, b_damage, damage, extra, how from pair where bench = ? and damage > 3 and extra >= 1 order by extra desc", (bench,)):
+        hidden, lists = set(), ({}, {})
+        for x, y, xd, yd, d, extra in db.execute("select a_name, b_name, a_damage, b_damage, damage, extra from pair where bench = ? and damage > 3 and extra >= 1 order by extra desc", (bench,)):
             # one strong piece would fill the list with its partners; `graph ask` shows them all
-            if {r[0].lower(), r[1].lower()} & INFLATED:
-                hidden.update({r[0], r[1]} if r[0].lower() in INFLATED and r[1].lower() in INFLATED else {r[0] if r[0].lower() in INFLATED else r[1]}); continue
-            if not left or max(uses[r[0]], uses[r[1]]) >= 2:
-                continue
-            uses.update(r[:2]); left -= 1
-            print(f"{r[5]:+.1f}%\t{r[0]} + {r[1]}\talone {share(r[2])} and {share(r[3])}, together {share(r[4])}")
+            if {x.lower(), y.lower()} & INFLATED:
+                hidden.update(n for n in (x, y) if n.lower() in INFLATED); continue
+            if y.endswith(SETTING):
+                x, y, xd, yd = y, x, yd, xd
+            state = x.endswith(SETTING)
+            lists[state].setdefault((state or x, y, *(round(v, 1) for v in (xd, yd, d, extra))), []).append(x)
+        for title, rows in zip((bench, bench + ", with a state the build has to cause"), lists):
+            print("== " + title)
+            uses, left = collections.Counter(), a.top
+            for (_, y, xd, yd, d, extra), others in rows.items():
+                x = one_of(others)
+                if not left or max(uses[x], uses[y]) >= 2:
+                    continue
+                uses.update((x, y)); left -= 1
+                print(f"{extra:+.1f}%\t{x} + {y}\talone {share(xd)} and {share(yd)}, together {share(d)}")
         if hidden:
             print("(left out, because PoB rates them too high: " + ", ".join(sorted(hidden)) + ". `graph ask` shows their pairs)")
 
@@ -587,7 +647,7 @@ def check(db, a):
     makes, wants = collections.defaultdict(set), collections.defaultdict(set)
     terms = set(TERMS) | {n for n, text in about.items() if text}
 
-    everyday = {"recently", "presence", "chain", "intelligence", "strength", "dexterity", "spirit", "detonation time"}
+    everyday = {"recently", "presence", "chain", "intelligence", "strength", "dexterity", "spirit", "detonation time", "equipped", "efficiency", "projectile", "stun", "stuns", "heavy stun"}        # every hit builds up stun
 
     def take(piece, links):
         for rel, term, how in links:
@@ -624,10 +684,14 @@ def check(db, a):
         print(f"{t}\tmade by {show_set(makes[t])}\tused by {show_set(wants[t])}")
     settings = sorted((r for r in rows if r.side == "on" and max(r.dps, r.ehp) >= 1), key=lambda r: -abs(r.dps) - abs(r.ehp))
     print("== settings that are off and would move the numbers: turn one on only with a source")
+    lines = {}
     for r in settings:
         found = {words_of.fold(w) for _, w, _ in words_of.read(r.text.title())}
         source = set().union(*(makes[t] for t in found if t in makes)) if found else set()
-        print(f"{share(r.dps)}\t{share(r.ehp)}\t{r.name}\t{label(r)}\t" + ("SOURCE: " + show_set(source) if source else "no source found in the build"))
+        lines.setdefault((not source, "SOURCE: " + show_set(source) if source else "no source found in the build", share(r.dps), share(r.ehp)), []).append((label(r), r.name))
+    for (_, source, d, h), same in sorted(lines.items(), key=lambda x: x[0][0]):        # the ones the build can cause come first
+        first = one_of([n for n, _ in same])
+        print(f"{d}\t{h}\t{next(k for n, k in same if first.startswith(n))}\t{first}\t{source}")
     print("A setting uses Path of Building's standard strength. A weak shock or a short buff is worth less.")
 
 
@@ -683,7 +747,7 @@ def main(argv=None, lab=None, work=None):
         c = s.add_parser(name, help=text, description=text)
         c.add_argument("--db", help="another graph file")
         if "name" in flags:
-            c.add_argument("name")
+            c.add_argument("name", nargs="+")
         if "bench" in flags:
             c.add_argument("--bench", help="one test character")
         if "top" in flags:
@@ -698,13 +762,15 @@ def main(argv=None, lab=None, work=None):
     add("ask", "one piece: its impact, its best partners, what feeds it and what it feeds", "name", "bench", "top")
     add("term", "one game term, such as Rage: what makes, causes, spends, needs or blocks it", "name", "bench", "top")
     add("pairs", "pieces that do more together than apart", "bench", "top")
-    add("path", "the chain of makes and needs from one piece to another", "name").add_argument("--to", required=True)
+    add("path", "the chain of makes and needs from one piece to another", "name").add_argument("--to", required=True, nargs="+")
     c = add("check", "a whole build: joints with one side missing, and settings that are off although the build can cause them")
     c.add_argument("-b", "--build", required=True); c.add_argument("-s", "--state")
     s.add_parser("guide", help="how to read the answers, and where they are weak")
-    add("view", "write a page to search, click and fly through", "out").add_argument("name", nargs="?", help="the piece or term to open on")
+    add("view", "write a page to search, click and fly through", "out").add_argument("name", nargs="*", help="the piece or term to open on")
     add("export", "write a GEXF file for Gephi and similar programs", "bench", "out")
     a = p.parse_args(argv)
+    for k in {"name", "to"} & set(vars(a)):
+        setattr(a, k, " ".join(getattr(a, k)))        # a name of several words works without quotes too
     if a.what == "guide":
         return print(open(os.path.join(HERE, "docs", "reading.md"), encoding="utf8").read())
     use(lab or a.lab)
