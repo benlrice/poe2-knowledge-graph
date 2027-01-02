@@ -101,9 +101,15 @@ CASES = [
     ("All bonuses from Equipped Amulet apply to your Minions instead of you", "needs", "minions"),
     ("Supported Skills grant Ice Bite Buff when Freezing a target", "needs", "freeze"),
     ("(7-15)% increased Mana Cost Efficiency of Channelling Skills", "scales", "efficiency"),
+    ("Lightning damage from Hits does not Contribute to Shock Chance", "blocks", "shock"),
+    ("Lightning Damage from Hits Contributes to Shock Chance", "makes", "shock"),
+    ("Chance to Poison is calculated from your base chance to inflict Bleeding instead", "needs", "bleeding"),
+    ("25% chance to be inflicted with Bleeding when Hit", "needs", "bleeding on you"),
+    ("fires +2 Projectiles if Bleeding on target is Aggravated", "needs", "bleeding"),
+    ("send forth a wave in front of you, immediately Freezing enemies which are Primed", "makes", "freeze"),
 ]
 db = sqlite3.connect(":memory:"); db.executescript(graph.SCHEMA)
-terms = "Rage Glory Flasks Spears Shields Presence Exposure Ignite Freeze Shock Withered Minions Parried Remnants Spirit Armour Attributes Allies Curses Charges Efficiency".split() + ["Strength", "Dexterity", "Lightning Resistance", "Cold Resistance", "Fire Resistance", "Energy Shield", "Physical Damage", "Cold Damage", "Banner Skills", "Armour Break"]
+terms = "Rage Glory Flasks Spears Shields Presence Exposure Ignite Freeze Shock Withered Minions Parried Remnants Spirit Armour Attributes Allies Curses Charges Efficiency Bleeding".split() + ["Strength", "Dexterity", "Lightning Resistance", "Cold Resistance", "Fire Resistance", "Energy Shield", "Physical Damage", "Cold Damage", "Banner Skills", "Armour Break"]
 words = graph.Concepts(db, [dict(kind="concept", name=t, text="a game term") for t in terms])
 failed = 0
 for text, rel, term in CASES:

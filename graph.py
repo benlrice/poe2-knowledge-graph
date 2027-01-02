@@ -9,7 +9,7 @@ The graph is built on your computer from Path of Building's data, in under a min
 """
 import argparse, collections, itertools, json, os, re, sqlite3, sys, time
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 NEEDS_API = 1
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -169,10 +169,12 @@ class Concepts:
             return ("blocks" if re.search(r"\bcannot\b[^,;]*$", before, re.I) else "lowers" if re.search(r"\b(?:reduced|less)\b[^,;]*$", before) else "makes" if re.search(r"\binflicts?\b[^,;]*$", before, re.I) else "needs") + " mine"
         if name in SUFFER and IMMUNE.search(before):
             return "blocks mine"
-        if name in SUFFER and MINE.search(before) and re.search(r"(?:ed|en|ing)$", m[1]) and not (m[1].endswith("ing") and re.match(r"\s+(?:an?|the|targets?|enem\w+)\b", after)):
+        if name in SUFFER and MINE.search(before) and re.search(r"(?:ed|en|ing)$", m[1]) and not (m[1].endswith("ing") and re.match(r"\s+(?:an?|the|(?:on )?targets?|enem\w+)\b", after)):
             return "needs mine"
         if name in SUFFER and re.match(r"(?:, [A-Z]\w+| and [A-Z]\w+)* on you\b", after) and re.search(r"\bremoves? (?:all |an? )?$", before, re.I):
             return "blocks mine"
+        if name in SUFFER and re.search(r"\bto be inflicted with $", before):
+            return "needs mine"
         if re.search(r"\bloss of $", before):
             return "blocks"         # "No Inherent loss of Rage"
         if not re.match(r"\s+costs?\b", after):
@@ -180,6 +182,12 @@ class Concepts:
                 return "spends"
             if INTO.search(before):
                 return "mentions" if re.search(r"\bRequirements to $", before) else "makes"
+        if re.search(r"\b(?:cannot|does not|doesn't) contribute to (?:the )?$", before, re.I):
+            return "blocks"
+        if re.search(r"\bcalculated from\b[^,;]*$", before):
+            return "needs"          # "Chance to Poison is calculated from your base chance to inflict Bleeding"
+        if name in SUFFER and re.search(r"\bimmediately $", before) and m[1].endswith("ing"):
+            return "makes"
         if re.search(r"\b[Aa]pply to (?:your )?$", before):
             return "needs"          # "All bonuses apply to your Minions"
         if INSTEAD.search(before) or name == "presence" and re.search(r"\bin (?:your|their|its) $", before):
@@ -328,6 +336,9 @@ def pick(db, name):
         hit = db.execute(sql, (name.lower() if "like" not in sql else f"%{name.lower()}%",)).fetchall()
         if hit:
             return hit[0]
+    hit = db.execute("select id, kind, name from node where kind in ('ascendancy', 'notable') and ' ; ' || lower(text) || ' ; ' like ?", (f"% ; {name.lower()} ; %",)).fetchone()
+    if hit:         # one option of a node that offers a choice, such as Far Shot
+        return hit
     sys.exit(f"nothing is called {name}; try `graph term {name}`")
 
 

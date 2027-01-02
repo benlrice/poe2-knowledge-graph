@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+
+- **Readings fixed**: "does not Contribute to Shock Chance" blocks shock instead of making it, "calculated from your base chance to" needs it, "immediately Freezing enemies" makes freeze, and "be inflicted with Bleeding" is about you.
+- **`graph ask`** finds a node by the name of one of its choices, such as Far Shot.
+
 ## 0.5.0
 
 The test characters are gone. The graph says what a piece affects and how; how much is a question for a real build, which the lab answers with `toggle`.
