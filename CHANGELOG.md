@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+The test characters are gone. The graph says what a piece affects and how; how much is a question for a real build, which the lab answers with `toggle`.
+
+- **Removed**: the eleven test characters, every percentage, `graph pairs`, the `--bench` option, and `-b` and `-s` on `graph build`.
+- **`graph ask`** starts with what the piece makes, causes, spends, needs, scales, lowers and blocks, then its closest partners: pieces where one makes what the other uses, rarer terms first.
+- **`graph term`** puts pieces that are about little else first, and says how many more there are.
+- **The page** shows the same two lists, and the 3D map is drawn from links alone.
+- **Much faster**: building takes about 10 seconds where it took seven minutes, and the file is a quarter of the size.
+
 ## 0.4.0
 
 Another round of questions: a random sample of 130 links had about 9 wrong. Each kind of mistake now has a test sentence.

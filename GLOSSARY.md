@@ -1,3 +1,3 @@
 # Glossary
 
-The words this project uses for pieces of Path of Exile 2, the links between them, and what was measured.
+The words this project uses for pieces of Path of Exile 2 and the links between them.

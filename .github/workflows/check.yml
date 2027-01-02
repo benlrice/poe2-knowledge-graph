@@ -11,7 +11,7 @@ permissions:
 
 env:
   # the version of poe2-skills whose build lab runs the engine here
-  LAB_REF: b6275c42b829a76996041f1b6b1002c21f2f35d0
+  LAB_REF: 9871af448a0754fad923b6d3400f52b71faea82a
 
 jobs:
 
@@ -44,8 +44,3 @@ jobs:
 
     - name: Test
       run: python tests/test_graph.py --lab lab/skills/poe2-build-lab/scripts
-
-    - name: Measure one test character
-      run: |
-        python graph.py --lab lab/skills/poe2-build-lab/scripts build --bench spell --db spell.db
-        python graph.py --lab lab/skills/poe2-build-lab/scripts pairs --db spell.db | grep "alone"
