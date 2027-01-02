@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0
+
+Another round of questions: a random sample of 130 links had about 9 wrong. Each kind of mistake now has a test sentence.
+
+- **Conversions**: what is converted is spent, not made. Eldritch Battery no longer "feeds" energy shield, and a skill that turns physical damage into lightning says so.
+- **Set to zero** counts as `lowers`: Blood Magic no longer makes mana, and Chaos Inoculation no longer makes life.
+- **Names that look like terms** are left alone: Spirit of the Owl, Body Armour, Attribute Requirements.
+- **"On you"** is recognised after a duration or effect, as in "reduced Duration of Curses on you".
+- **"Grants 10% increased X"** scales X, and "Skills which create X" need it, rather than making it.
+- **Elemental Equilibrium** now needs the infusion it changes, so `graph path "Frost Bomb" --to Comet` goes through it.
+- **Grand Spectrum** shows all three jewels. Only the Ruby was there.
+- **`graph pairs`** lists pairs of pieces apart from a piece and a state to cause, and settings that do the same are one row.
+- **`graph check`** puts settings with a source first and no longer asks what makes "equipped" or "projectile".
+- **Two notables of one name** (Devastation, Strike True) keep their own numbers, and `graph ask` shows both.
+- **Names of several words** work without quotes.
+
 ## 0.3.0
 
 The findings of the 0.2.0 check that were still open.

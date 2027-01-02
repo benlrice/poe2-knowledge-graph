@@ -66,9 +66,40 @@ CASES = [
     ("Grants Skill: Life Remnants", "makes", "remnants"),
     ("30% increased Damage (version: Energy Shield)", None, "energy shield mentions"),
     ("Requires 100 Glory to use", "spends", "glory"),
+    ("Convert 100% of maximum Energy Shield to maximum Mana", "spends", "energy shield"),
+    ("Fire Spells Convert 100% of Physical Damage to Cold Damage", "spends", "physical damage"),
+    ("Fire Spells Convert 100% of Physical Damage to Cold Damage", "makes", "cold damage"),
+    ("100% of Cold Damage Converted to Physical Damage", "spends", "cold damage"),
+    ("100% of Cold Damage Converted to Physical Damage", "makes", "physical damage"),
+    ("35% of Maximum Life Converted to Energy Shield", "makes", "energy shield"),
+    ("Possessed by Spirit Of The Owl for 10 seconds on use", None, "spirit needs"),
+    ("Summons a Spirit of Ngamahu when you Hit", None, "spirit makes"),
+    ("+(40-60) to Spirit", "makes", "spirit"),
+    ("Gain maximum Life equal to 100% of the Energy Shield on Equipped Body Armour", None, "armour needs"),
+    ("Has no Attribute Requirements", None, "attributes needs"),
+    ("Create Fire Infusion Remnants instead of Cold", "needs", "cold infusion"),
+    ("Create Fire Infusion Remnants instead of Cold", "makes", "fire infusion"),
+    ("Notable Passive Skills in Radius also grant (8-12)% increased Freeze Duration on Enemies", "scales", "freeze"),
+    ("Skills which create Remnants deal 12% increased Damage", "needs", "remnants"),
+    ("Raise an Undead Husk Minion which leaves Ignited Ground when it dies", "makes", "ignite"),
+    ("causing rapid additional Hits that inflict Exposure", "makes", "exposure"),
+    ("Every Third Slam skill that doesn't create Remnants causes 3 additional Aftershocks", "mentions", "remnants"),
+    ("Convert 40% of Requirements to Spirit", "mentions", "spirit"),
+    ("+5 to Strength and Dexterity", "makes", "dexterity"),
+    ("-(40-30)% to Lightning Resistance", "lowers", "lightning resistance"),
+    ("25% chance to spawn a Remnant on killing an enemy", "makes", "remnants"),
+    ("Skills which require Glory generate 10 Glory every second", "makes", "glory"),
+    ("Sacrifice your Runic Ward to send out a pulse that grants nearby Allies Guard", "needs", "allies"),
+    ("A Monster summons Allies", "makes", "allies"),
+    ("50% reduced Duration of Curses on you", "lowers", "curses on you"),
+    ("The Effect of Freeze on you is reversed", "needs", "freeze on you"),
+    ("Deflected Hits cannot inflict Freeze on you", "blocks", "freeze on you"),
+    ("Inflicts a random Curse on you when your Totems die", "makes", "curses on you"),
+    ("Remove a Curse on you when you use a Mana Flask", "blocks", "curses on you"),
+    ("Inflicts Exposure on you", "makes", "exposure"),
 ]
 db = sqlite3.connect(":memory:"); db.executescript(graph.SCHEMA)
-terms = "Rage Glory Flasks Spears Shields Presence Exposure Ignite Freeze Shock Withered Minions Parried Remnants".split() + ["Cold Resistance", "Fire Resistance", "Energy Shield", "Physical Damage", "Cold Damage", "Banner Skills", "Armour Break"]
+terms = "Rage Glory Flasks Spears Shields Presence Exposure Ignite Freeze Shock Withered Minions Parried Remnants Spirit Armour Attributes Allies Curses".split() + ["Strength", "Dexterity", "Lightning Resistance", "Cold Resistance", "Fire Resistance", "Energy Shield", "Physical Damage", "Cold Damage", "Banner Skills", "Armour Break"]
 words = graph.Concepts(db, [dict(kind="concept", name=t, text="a game term") for t in terms])
 failed = 0
 for text, rel, term in CASES:
