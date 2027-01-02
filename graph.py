@@ -71,7 +71,9 @@ CUE = re.compile(rf"\b(?:(?P<makes>(?:{MAKES})\w*)|(?P<spends>(?:{SPENDS})\w*|re
 # terms the keyword list lumps together or leaves out
 TERMS = ["frenzy charge", "power charge", "endurance charge", "fire infusion", "cold infusion", "lightning infusion", "elemental infusion", "flames of chayula", "glory", "runic ward", "attack speed", "cast speed", "projectile speed", "area of effect", "cooldown recovery", "life regeneration", "mana regeneration", "life flask", "mana flask"]
 # the engine's own bookkeeping
-SKIP = {"skill data", "can perform skill while moving", "skill movement speed", "enemy modifier", "minion modifier", "extra skill mod", "extra aura effect", "melee weapon range", "unarmed range", "show average damage", "dps multiplier", "ally modifier", "granted passive", "extra skill"}
+SKIP = {"skill data", "can perform skill while moving", "skill movement speed", "enemy modifier", "minion modifier", "extra skill mod", "extra aura effect", "melee weapon range", "unarmed range", "show average damage", "dps multiplier", "ally modifier", "granted passive", "extra skill", "jewel func", "jewel data", "extra aura", "gem property", "weapon data", "local effect", "all", "deal no damage", "keystone", "from nothing keystones", "explode mod", "{hand}attack"}
+# the engine's short names in the game's words, so that both give one term
+LONG = [(r"^(physical|fire|cold|lightning|chaos) (?:min|max)$", r"\1 damage"), (r"\bresist\b", "resistance"), (r"\bregen\b", "regeneration"), (r"^crit multiplier$", "critical damage bonus"), (r"^crit chance$", "critical hit chance"), (r"^(.*resistance) max$", r"maximum \1"), (r"^damage gain as (\w+)$", r"extra \1 damage"), (r"^loot rarity$", "item rarity")]
 # Path of Building reads these wrongly or only in part (references/blind-spots.md), so their numbers need a warning of their own
 GAPS = {"impale": "PoB fixes Impale chance at 0, so anything that impales or extracts is worth more than it shows", "dark whispers": "PoB leaves out the curse magnitude from Dark Whispers", "squire": "PoB does not calculate the Squire",
         "subjugation": "PoB caps its exposure at 80%; the game stops at 50%", "coal stoker": "PoB skips \"all Elemental Resistances\" lines for it", "combo": "PoB needs Combo set by hand", "remnants": "PoB does not price remnants", "trigger": "PoB often cannot know how often a trigger fires", "glory": "PoB does not know how fast Glory builds",
@@ -98,7 +100,10 @@ TAGS = {"SkillConsumesParried": ("spends", "parried"), "SkillConsumesFreeze": ("
 
 def words(name):
     """An engine name as words: FrenzyCharge becomes frenzy charge."""
-    return re.sub(r"\s+", " ", re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_", " ", name)).strip().lower()
+    name = re.sub(r"\s+", " ", re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_", " ", name)).strip().lower()
+    for short, long in LONG:
+        name = re.sub(short, long, name)
+    return name
 
 
 class Concepts:
@@ -164,7 +169,7 @@ class Concepts:
             return ("blocks" if re.search(r"\bcannot\b[^,;]*$", before, re.I) else "lowers" if re.search(r"\b(?:reduced|less)\b[^,;]*$", before) else "makes" if re.search(r"\binflicts?\b[^,;]*$", before, re.I) else "needs") + " mine"
         if name in SUFFER and IMMUNE.search(before):
             return "blocks mine"
-        if name in SUFFER and MINE.search(before) and re.search(r"(?:ed|en|ing)$", m[1]):
+        if name in SUFFER and MINE.search(before) and re.search(r"(?:ed|en|ing)$", m[1]) and not (m[1].endswith("ing") and re.match(r"\s+(?:an?|the|targets?|enem\w+)\b", after)):
             return "needs mine"
         if name in SUFFER and re.match(r"(?:, [A-Z]\w+| and [A-Z]\w+)* on you\b", after) and re.search(r"\bremoves? (?:all |an? )?$", before, re.I):
             return "blocks mine"
@@ -175,6 +180,8 @@ class Concepts:
                 return "spends"
             if INTO.search(before):
                 return "mentions" if re.search(r"\bRequirements to $", before) else "makes"
+        if re.search(r"\b[Aa]pply to (?:your )?$", before):
+            return "needs"          # "All bonuses apply to your Minions"
         if INSTEAD.search(before) or name == "presence" and re.search(r"\bin (?:your|their|its) $", before):
             return "needs"
         if name in VERBS and re.search(r"\bto $", before):
@@ -185,7 +192,7 @@ class Concepts:
             return "lowers" if MINUS.search(before) else "scales" if re.search("aximum $", before) and (name in STOCK or name == "rage") else "makes"
         if ROLL.search(before) or re.search(r"\bas (?:[Ee]xtra )?$", before) and name.endswith("damage") or re.search(r"\bas [Ee]xtra (?:maximum )?$", before):
             return "makes"
-        if re.search(r"\bcosts? (?:significantly )?(?:more )?$", before, re.I):
+        if name != "efficiency" and re.search(r"\bcosts? (?:significantly )?(?:more )?$", before, re.I):
             return "spends"
         if re.match(r"\s*Triggered\b", m[1]) and re.search(r"\btimes $", before):
             return "needs"
@@ -197,6 +204,8 @@ class Concepts:
         near = cues[-1] if cues and m.start() - cues[-1].end() < 45 else None
         if not near:
             return "needs" if START.match(before) and re.match(r"\s+(?!does not|do not|cannot)[a-z]", after) else "blocks" if START.match(before) and re.match(r"\s+(?:does not|do not|cannot)", after) else "mentions"
+        if near.group().lower() == "maximum" and re.search(r"\b(?:reduced|less) $", before[:near.start()]):
+            return "lowers"
         act = next((c for c in reversed(cues) if c.lastgroup in ("makes", "spends")), None)
         rel = {"full": "needs"}.get(near.lastgroup, near.lastgroup)
         # "grants 3 more X", "consumes all of your X": the verb decides over the filler words after it

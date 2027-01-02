@@ -8,6 +8,8 @@ The test characters are gone. The graph says what a piece affects and how; how m
 - **`graph ask`** starts with what the piece makes, causes, spends, needs, scales, lowers and blocks, then its closest partners: pieces where one makes what the other uses, rarer terms first.
 - **`graph term`** puts pieces that are about little else first, and says how many more there are.
 - **The page** shows the same two lists, and the 3D map is drawn from links alone.
+- **Plain names**: what the engine calls `crit multiplier` or `cold resist` is now critical damage bonus or cold resistance, one term with the game's own. Names that only mean something inside the engine are gone.
+- **Readings fixed**: cost efficiency is no longer something spent, "reduced maximum X" lowers X, "apply to X" needs X rather than making it, and "when Freezing a target" is not about you being frozen. A random sample of 130 links had about 4 wrong before these fixes.
 - **Much faster**: building takes about 10 seconds where it took seven minutes, and the file is a quarter of the size.
 
 ## 0.4.0

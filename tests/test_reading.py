@@ -97,9 +97,13 @@ CASES = [
     ("Inflicts a random Curse on you when your Totems die", "makes", "curses on you"),
     ("Remove a Curse on you when you use a Mana Flask", "blocks", "curses on you"),
     ("Inflicts Exposure on you", "makes", "exposure"),
+    ("(50-60)% reduced maximum Charges", "lowers", "charges"),
+    ("All bonuses from Equipped Amulet apply to your Minions instead of you", "needs", "minions"),
+    ("Supported Skills grant Ice Bite Buff when Freezing a target", "needs", "freeze"),
+    ("(7-15)% increased Mana Cost Efficiency of Channelling Skills", "scales", "efficiency"),
 ]
 db = sqlite3.connect(":memory:"); db.executescript(graph.SCHEMA)
-terms = "Rage Glory Flasks Spears Shields Presence Exposure Ignite Freeze Shock Withered Minions Parried Remnants Spirit Armour Attributes Allies Curses".split() + ["Strength", "Dexterity", "Lightning Resistance", "Cold Resistance", "Fire Resistance", "Energy Shield", "Physical Damage", "Cold Damage", "Banner Skills", "Armour Break"]
+terms = "Rage Glory Flasks Spears Shields Presence Exposure Ignite Freeze Shock Withered Minions Parried Remnants Spirit Armour Attributes Allies Curses Charges Efficiency".split() + ["Strength", "Dexterity", "Lightning Resistance", "Cold Resistance", "Fire Resistance", "Energy Shield", "Physical Damage", "Cold Damage", "Banner Skills", "Armour Break"]
 words = graph.Concepts(db, [dict(kind="concept", name=t, text="a game term") for t in terms])
 failed = 0
 for text, rel, term in CASES:
