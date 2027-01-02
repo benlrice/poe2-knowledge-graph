@@ -1,21 +1,21 @@
-"""A knowledge graph of Path of Exile 2: what each piece makes, spends and needs, and its measured impact.
+"""A knowledge graph of Path of Exile 2: what each piece makes, spends, needs and affects.
 
 Runs on the build lab of github.com/benlrice/poe2-skills, which brings the Path of Building engine:
 
   python skills/poe2-build-lab/scripts/pob.py graph --help      from the skills, which fetch this project themselves
   python graph.py --lab PATH/TO/poe2-build-lab/scripts --help   from a copy of this project
 
-The graph is built on your computer from Path of Building's data, in about three minutes, and is not part of this project.
+The graph is built on your computer from Path of Building's data, in under a minute, and is not part of this project.
 """
-import argparse, collections, hashlib, itertools, json, os, re, sqlite3, subprocess, sys, tempfile, time
+import argparse, collections, itertools, json, os, re, sqlite3, sys, time
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 NEEDS_API = 1
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def use(lab):
-    """Take the engine from a build lab: its switchboard runs every measurement."""
+    """Take the engine from a build lab: its switchboard runs the engine."""
     sys.path.insert(0, os.path.abspath(lab))
     try:
         import switchboard
@@ -23,7 +23,7 @@ def use(lab):
         sys.exit(f"{lab} is not the scripts folder of poe2-build-lab, or it is older than 1.0.1-17.")
     if switchboard.API != NEEDS_API:
         sys.exit(f"This graph needs switchboard version {NEEDS_API} and the lab has {switchboard.API}. Update the older of the two.")
-    for name in ("ENGINES", "LUA", "MAKE", "POB", "TOGGLE", "WORKERS", "jobs_for", "many", "rows_from", "run", "share"):
+    for name in ("LUA", "jobs_for", "many", "rows_from", "run", "share"):
         globals()[name] = getattr(switchboard, name)
 
 
@@ -32,9 +32,6 @@ SCHEMA = """
 create table node(id integer primary key, kind text, name text, place text, text text, unread text, level text, assumes text);
 create table concept(id integer primary key, name text unique, about text);
 create table link(node int, rel text, concept int, how text, source text);   -- rel: makes, causes, spends, needs, scales, lowers, blocks, mentions. source: text, engine, stat, tag
-create table bench(name text primary key, skill text, damage real, health real, file text);
-create table impact(bench text, side text, kind text, place text, name text, node int, damage real, health real, how text, waits text, unread text, note text, own_damage real, own_health real);   -- own: a unique against an empty slot, so the item it replaces does not count
-create table pair(bench text, a int, b int, a_name text, b_name text, a_damage real, b_damage real, damage real, extra real, health real, extra_health real, how text);
 create table meta(key text, value text);
 """
 FORMS = {"frozen": "freeze", "freezing": "freeze", "ignited": "ignite", "shocked": "shock", "shocking": "shock", "chilled": "chill", "poisoned": "poison", "bleeding": "bleeding", "electrocuted": "electrocution", "electrocute": "electrocution",
@@ -74,14 +71,14 @@ CUE = re.compile(rf"\b(?:(?P<makes>(?:{MAKES})\w*)|(?P<spends>(?:{SPENDS})\w*|re
 # terms the keyword list lumps together or leaves out
 TERMS = ["frenzy charge", "power charge", "endurance charge", "fire infusion", "cold infusion", "lightning infusion", "elemental infusion", "flames of chayula", "glory", "runic ward", "attack speed", "cast speed", "projectile speed", "area of effect", "cooldown recovery", "life regeneration", "mana regeneration", "life flask", "mana flask"]
 # the engine's own bookkeeping
-SKIP = {"skill data", "can perform skill while moving", "skill movement speed", "enemy modifier", "minion modifier", "extra skill mod", "extra aura effect", "melee weapon range", "unarmed range", "show average damage", "dps multiplier", "ally modifier", "granted passive", "extra skill"}
+SKIP = {"skill data", "can perform skill while moving", "skill movement speed", "enemy modifier", "minion modifier", "extra skill mod", "extra aura effect", "melee weapon range", "unarmed range", "show average damage", "dps multiplier", "ally modifier", "granted passive", "extra skill", "jewel func", "jewel data", "extra aura", "gem property", "weapon data", "local effect", "all", "deal no damage", "keystone", "from nothing keystones", "explode mod", "{hand}attack"}
+# the engine's short names in the game's words, so that both give one term
+LONG = [(r"^(physical|fire|cold|lightning|chaos) (?:min|max)$", r"\1 damage"), (r"\bresist\b", "resistance"), (r"\bregen\b", "regeneration"), (r"^crit multiplier$", "critical damage bonus"), (r"^crit chance$", "critical hit chance"), (r"^(.*resistance) max$", r"maximum \1"), (r"^damage gain as (\w+)$", r"extra \1 damage"), (r"^loot rarity$", "item rarity")]
 # Path of Building reads these wrongly or only in part (references/blind-spots.md), so their numbers need a warning of their own
 GAPS = {"impale": "PoB fixes Impale chance at 0, so anything that impales or extracts is worth more than it shows", "dark whispers": "PoB leaves out the curse magnitude from Dark Whispers", "squire": "PoB does not calculate the Squire",
         "subjugation": "PoB caps its exposure at 80%; the game stops at 50%", "coal stoker": "PoB skips \"all Elemental Resistances\" lines for it", "combo": "PoB needs Combo set by hand", "remnants": "PoB does not price remnants", "trigger": "PoB often cannot know how often a trigger fires", "glory": "PoB does not know how fast Glory builds",
         "barrage": "PoB gives every attack the repeats; its cooldown allows about one in five at best", "pounce": "PoB counts every minion you could have as standing by the marked enemy", "mana tempest": "PoB keeps the storm up all the time",
         "mana battery": "PoB keeps the storm up all the time; it starts with a Mana Flask and lasts 8 seconds", "zerphi's infamy": "PoB boosts every use; each one needs 50 Glory, which is 1,000 Life spent on other skills"}
-# so much too high that they would fill any list of the best pairs
-INFLATED = {"barrage", "pounce", "mana tempest", "mana battery", "zerphi's infamy"}
 # a skill's internal stats name what it uses even where its text does not: War Banner's 100 Glory is only there
 USES = {"glory": "glory", "frenzy_charge": "frenzy charge", "power_charge": "power charge", "endurance_charge": "endurance charge", "power_or_endurance_charge": "endurance charge", "cold_infusion": "cold infusion", "fire_infusion": "fire infusion", "lightning_infusion": "lightning infusion",
         "freeze": "freeze", "shock": "shock", "ignite": "ignite", "chill": "chill", "maim": "maim", "parried": "parried", "parry": "parried", "corpse": "corpses", "rage": "rage", "fully_broken_armour": "armour break", "armour_break": "armour break", "darkness": "darkness", "ward": "runic ward",
@@ -103,7 +100,10 @@ TAGS = {"SkillConsumesParried": ("spends", "parried"), "SkillConsumesFreeze": ("
 
 def words(name):
     """An engine name as words: FrenzyCharge becomes frenzy charge."""
-    return re.sub(r"\s+", " ", re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_", " ", name)).strip().lower()
+    name = re.sub(r"\s+", " ", re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_", " ", name)).strip().lower()
+    for short, long in LONG:
+        name = re.sub(short, long, name)
+    return name
 
 
 class Concepts:
@@ -169,7 +169,7 @@ class Concepts:
             return ("blocks" if re.search(r"\bcannot\b[^,;]*$", before, re.I) else "lowers" if re.search(r"\b(?:reduced|less)\b[^,;]*$", before) else "makes" if re.search(r"\binflicts?\b[^,;]*$", before, re.I) else "needs") + " mine"
         if name in SUFFER and IMMUNE.search(before):
             return "blocks mine"
-        if name in SUFFER and MINE.search(before) and re.search(r"(?:ed|en|ing)$", m[1]):
+        if name in SUFFER and MINE.search(before) and re.search(r"(?:ed|en|ing)$", m[1]) and not (m[1].endswith("ing") and re.match(r"\s+(?:an?|the|targets?|enem\w+)\b", after)):
             return "needs mine"
         if name in SUFFER and re.match(r"(?:, [A-Z]\w+| and [A-Z]\w+)* on you\b", after) and re.search(r"\bremoves? (?:all |an? )?$", before, re.I):
             return "blocks mine"
@@ -180,6 +180,8 @@ class Concepts:
                 return "spends"
             if INTO.search(before):
                 return "mentions" if re.search(r"\bRequirements to $", before) else "makes"
+        if re.search(r"\b[Aa]pply to (?:your )?$", before):
+            return "needs"          # "All bonuses apply to your Minions"
         if INSTEAD.search(before) or name == "presence" and re.search(r"\bin (?:your|their|its) $", before):
             return "needs"
         if name in VERBS and re.search(r"\bto $", before):
@@ -190,7 +192,7 @@ class Concepts:
             return "lowers" if MINUS.search(before) else "scales" if re.search("aximum $", before) and (name in STOCK or name == "rage") else "makes"
         if ROLL.search(before) or re.search(r"\bas (?:[Ee]xtra )?$", before) and name.endswith("damage") or re.search(r"\bas [Ee]xtra (?:maximum )?$", before):
             return "makes"
-        if re.search(r"\bcosts? (?:significantly )?(?:more )?$", before, re.I):
+        if name != "efficiency" and re.search(r"\bcosts? (?:significantly )?(?:more )?$", before, re.I):
             return "spends"
         if re.match(r"\s*Triggered\b", m[1]) and re.search(r"\btimes $", before):
             return "needs"
@@ -202,6 +204,8 @@ class Concepts:
         near = cues[-1] if cues and m.start() - cues[-1].end() < 45 else None
         if not near:
             return "needs" if START.match(before) and re.match(r"\s+(?!does not|do not|cannot)[a-z]", after) else "blocks" if START.match(before) and re.match(r"\s+(?:does not|do not|cannot)", after) else "mentions"
+        if near.group().lower() == "maximum" and re.search(r"\b(?:reduced|less) $", before[:near.start()]):
+            return "lowers"
         act = next((c for c in reversed(cues) if c.lastgroup in ("makes", "spends")), None)
         rel = {"full": "needs"}.get(near.lastgroup, near.lastgroup)
         # "grants 3 more X", "consumes all of your X": the verb decides over the filler words after it
@@ -292,26 +296,8 @@ def store(db, ents):
             if tag in TAGS:
                 links.add((TAGS[tag][0], words_of.get(TAGS[tag][1]), tag, "tag"))
         db.executemany("insert into link values (?,?,?,?,?)", [(i, rel, c, how, src) for rel, c, how, src in links])
-    db.executescript("create index l1 on link(node); create index l2 on link(concept, rel); create index n1 on node(name); create index i1 on impact(node); create index p1 on pair(a); create index p2 on pair(b);")
+    db.executescript("create index l1 on link(node); create index l2 on link(concept, rel); create index n1 on node(name);")
     return index
-
-
-def node_of(index, r):
-    name = re.sub(r"#\d+$", "", r.name).lower()        # two pieces of one name
-    if r.kind == "rune":
-        return index.get(("rune", name, r.text.lower()), index.get(("rune", name)))
-    if r.kind in ("skill", "main"):
-        return index.get(("gem", name))
-    if r.kind == "otherclass":
-        return index.get(("ascendancy", re.sub(r" \([^()]*\)$", "", name)))
-    if r.kind in ("mod", "desecrated", "corruption"):
-        files = {"mod": ("Item", "Jewel"), "desecrated": ("Desecrated",), "corruption": ("Corruption",)}[r.kind]
-        return next((index[k] for f in files if (k := ("shape", f, shape(r.name))) in index), None)
-    if r.kind == "version":
-        return index.get(("unique", name.split(" (")[0]))
-    if r.kind == "item":
-        return index.get(("unique", name.split(",")[0]))
-    return index.get((r.kind, name, r.text.replace(" (no anoint)", "")), index.get((r.kind, name)))
 
 
 def label(r):
@@ -319,114 +305,16 @@ def label(r):
     return re.sub(r"\s*:?\s*$", "", r.text) + " (setting)" if r.kind == "config" and r.text else re.sub(r"#\d+$", "", r.name)
 
 
-PARTNERS = {"notable", "ascendancy", "keystone", "support", "skill", "unique", "config", "otherclass"}
-
-
-def partners(rows, limit=2400):
-    """Which pairs are worth measuring: the strongest with each other, and every piece that needs something with the pieces that give it."""
-    rows = [r for r in rows if r.side == "on" and r.kind in PARTNERS and r.dps > -60 and r.note != "main skill lost"]
-    ident = lambda r: f"{r.kind}|{r.place}|{r.name}"
-    best = sorted(rows, key=lambda r: -r.dps)[:40]
-    tier = lambda r: re.sub(r" [IVX]+$", "", r.name)        # two tiers of one support cannot be linked together
-    pairs = {tuple(sorted((ident(a), ident(b)))) for i, a in enumerate(best) for b in best[:i] if tier(a) != tier(b)}
-    needs, gives = collections.defaultdict(list), collections.defaultdict(list)
-    for r in rows:
-        for v in filter(None, r.needs.split(",")):
-            needs[v].append(r)
-        for v in filter(None, r.gives.split(",")):
-            gives[v].append(r)
-    for v in needs:
-        give = gives.get(v, [])
-        # a name half the game gives, such as maximum mana, still links, but only through its strongest givers
-        want = sorted(needs[v], key=lambda r: (not r.waits, -abs(r.dps) - abs(r.ehp)))[:14]
-        for a in want:
-            for b in sorted(give, key=lambda r: -abs(r.dps) - abs(r.ehp))[:14]:
-                if a is not b and tier(a) != tier(b):
-                    pairs.add(tuple(sorted((ident(a), ident(b)))))
-    return sorted(pairs, key=lambda p: hashlib.md5("\t".join(p).encode()).hexdigest())[:limit]
-
-
-def bench_names():
-    return re.findall(r"(?m)^\t(\w+) = \{ \"", open(os.path.join(HERE, "benches.lua"), encoding="utf8").read())
-
-
-def make_bench(name, folder):
-    """Builds a test character once; it is kept until benches.lua or the plan verbs change."""
-    mark = hashlib.md5(b"".join(open(f, "rb").read() for f in (os.path.join(HERE, "benches.lua"), MAKE))).hexdigest()[:10]
-    out = os.path.join(folder, f"{name}-{mark}.xml")
-    if not os.path.exists(out):
-        plan = os.path.join(folder, name + ".lua")
-        open(plan, "w", encoding="utf8").write('BENCH = "%s" dofile([[%s]])' % (name, os.path.join(HERE, "benches.lua").replace("\\", "/")))
-        with ENGINES:
-            r = subprocess.run([sys.executable, POB, "new", plan, "-o", out, "--level", "90"], capture_output=True, text=True, encoding="utf8", errors="replace", timeout=1500)
-        if not os.path.exists(out):
-            raise RuntimeError(f"bench {name}: " + (r.stderr or r.stdout)[-400:])
-    return out
-
-
-def measure(index, name, file, state=None):
-    """Every switch and the promising pairs on one character: the rows to store."""
-    base, rows, skipped = rows_from(many(jobs_for(file, state, "on") + jobs_for(file, state, "off")))
-    if not base or base[0] <= 1:
-        print(f"{name}: no damage, left out", flush=True)
-        return None
-    ids = {}
-    for r in rows:
-        if r.side == "on":
-            ids[f"{r.kind}|{r.place}|{r.name}"] = (node_of(index, r), r)
-    with tempfile.TemporaryDirectory() as tmp:
-        path = os.path.join(tmp, "pairs.txt")
-        chosen = partners(rows)
-        open(path, "w", encoding="utf8", newline="\n").write("\n".join("\t".join(p) for p in chosen))
-        kinds = ",".join(sorted(PARTNERS))
-        done = many([lambda i=i: run(TOGGLE, file, state, "pairs", "on", kinds, f"{i}/{WORKERS}", path.replace("\\", "/"), MAKE) for i in range(1, WORKERS + 1)])
-    pairs = []
-    for f in (f for lines in done for f in lines if f[0] == "PAIR"):
-        (na, a), (nb, b) = ids[f[1]], ids[f[2]]
-        d, h = float(f[3]), float(f[4])
-        extra = lambda ab, x, y: ((1 + ab / 100) / max(1e-6, (1 + x / 100) * (1 + y / 100)) - 1) * 100
-        pairs.append((name, na, nb, label(a), label(b), a.dps, b.dps, d, extra(d, a.dps, b.dps), h, extra(h, a.ehp, b.ehp), f[5] if len(f) > 5 else ""))
-    gone = {r.place: r for r in rows if r.side == "off" and r.kind == "item"}
-
-    def own(r):
-        """A unique's gain over an empty slot. A weapon is compared with the rare: without one a caster keeps casting, which would flatter every weapon."""
-        was = gone.get(r.place) if r.kind in ("unique", "version") and not r.place.startswith("Weapon 1") else None
-        if not was or was.dps < -95 or was.ehp < -95:
-            return r.dps, r.ehp
-        return (((1 + r.dps / 100) / (1 + was.dps / 100)) - 1) * 100, (((1 + r.ehp / 100) / (1 + was.ehp / 100)) - 1) * 100
-
-    print(f"{name}: {base[2]}, {len(rows)} switches, {len(pairs)} pairs, {len(skipped)} skipped", flush=True)
-    return (name, base[2], base[0], base[1], os.path.basename(file)), [(name, r.side, r.kind, r.place, label(r), node_of(index, r), r.dps, r.ehp, r.how, r.waits, r.unread, r.note, *own(r)) for r in rows], pairs
-
-
-def save(db, bench, rows, pairs):
-    db.execute("insert or replace into bench values (?,?,?,?,?)", bench)
-    db.executemany("insert into impact values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-    db.executemany("insert into pair values (?,?,?,?,?,?,?,?,?,?,?,?)", pairs)
-    db.commit()
-
-
 def build(a, work):
     started = time.time()
-    folder = os.path.join(work, "benches")
-    os.makedirs(folder, exist_ok=True)
     ents = entities(run(os.path.join(HERE, "entities.lua"), os.path.join(LUA, "blank.xml"), None))
     part = a.db + ".part"
     if os.path.exists(part):
         os.remove(part)
     db = sqlite3.connect(part)
-    index = store(db, ents)
+    store(db, ents)
     db.commit()
     print(f"{len(ents)} pieces, {db.execute('select count(*) from link').fetchone()[0]} links", flush=True)
-    names = [] if a.bench == "none" else a.bench.split(",") if a.bench else bench_names()
-    def one(name):
-        try:
-            return measure(index, name, make_bench(name, folder))
-        except Exception as e:
-            print(f"{name}: left out, {e}", flush=True)
-    for done in many([lambda n=n: one(n) for n in names] + ([lambda: measure(index, "mine", a.build, a.state)] if a.build else [])):
-        if done:
-            save(db, *done)
     version = open(os.path.join(work, "pob", "manifest.xml"), encoding="utf8").read()
     db.executemany("insert into meta values (?,?)", [("engine", re.search(r'<Version[^>]*number="([^"]+)"', version)[1]), ("built", time.strftime("%Y-%m-%d"))])
     db.commit(); db.close()
@@ -448,38 +336,46 @@ def reach(db):
     return dict(db.execute("select concept, count(distinct node) from link group by concept"))
 
 
-def impact_of(db, node, bench=None):
-    """The best slot or use on each test character, leaving out those it cannot be used on."""
-    rows = db.execute("select bench, own_damage, own_health, how, waits, unread, damage, health, place from impact where node = ? and side = 'on' and kind not in ('main', 'version') and own_damage > -99 and note != 'main skill lost'" + (" and bench = ?" if bench else "") + " order by own_damage + own_health desc", (node, bench) if bench else (node,)).fetchall()
-    seen = set()
-    return sorted((r for r in rows if not (r[0] in seen or seen.add(r[0]))), key=lambda r: -r[1])
+def joined(db, node):
+    """Everything a maker and a user of one term tie to this piece: {other: [(its part, term)]}. Terms half the game touches say nothing about a pair."""
+    touch, names = reach(db), dict(db.execute("select id, name from concept"))
+    gem = db.execute("select kind from node where id = ?", (node,)).fetchone()[0] == "gem"
+    ties = collections.defaultdict(set)
+    for rel, c in db.execute("select distinct rel, concept from link where node = ? and rel in ('makes', 'needs', 'spends')", (node,)).fetchall():
+        if touch[c] > 900:
+            continue
+        apart = "and n.kind != 'gem'" if gem and names[c] in PRIVATE else ""        # every skill fills its own pool
+        for side, others in (("feeds it", ("makes",)),) if rel != "makes" else (("is fed by it", ("needs", "spends")),):
+            marks = ",".join("?" * len(others))
+            for other, in db.execute(f"select distinct l.node from link l join node n on n.id = l.node where l.concept = ? and l.rel in ({marks}) and n.id != ? and n.kind not in ({ASIDE}) {apart}", (c, *others, node)):
+                ties[other].add((side, c))
+    return ties, touch, names
 
 
-def middle(values):
-    s = sorted(values)
-    return s[len(s) // 2] if s else 0
+ASIDE = "'concept', 'small', 'modifier', 'monster', 'quest'"
 
 
-def spread(db, node, bench=None):
-    rows = impact_of(db, node, bench)
-    if not rows:
-        return "not measured"
-    d, h = [r[1] for r in rows], [r[2] for r in rows]
-    if max(map(abs, d + h)) < 0.3:
-        unread, assumes = db.execute("select unread, assumes from node where id = ?", (node,)).fetchone()
-        if "leaves off" in (assumes or ""):
-            return "PoB leaves it off until the build sets: " + assumes.split("sets it: ", 1)[-1]
-        return "unknown: PoB cannot read all of it" if unread or any(r[5] for r in rows) else "no effect measured" + (", waits on " + rows[0][4] if rows[0][4] else "")
-    return f"damage {middle(d):+.0f}% ({min(d):+.0f} to {max(d):+.0f}), health {middle(h):+.0f}% on {len(rows)} test character(s)"
+def partners(db, node, limit):
+    """The pieces with the most, and the rarest, terms in common: one makes what the other uses."""
+    ties, touch, names = joined(db, node)
+    worth = lambda t: sum((0.1 if names[c] in BROAD else 1) / touch[c] ** 0.5 for _, c in t)
+    about = {i: (kind, name) for i, kind, name in db.execute("select id, kind, name from node")}
+    best, seen = [], set()
+    for other, t in sorted(ties.items(), key=lambda x: (-worth(x[1]), about[x[0]][1])):
+        kind, name = about[other]
+        plain = re.sub(r" [IVX]+$", "", name)        # one row for the tiers of a support
+        if plain in seen or all(names[c] in BROAD for _, c in t):
+            continue
+        seen.add(plain); best.append((name, kind, sorted((side, names[c]) for side, c in t)))
+    return best[:limit], len(best)
 
 
-def neighbours(db, node, limit=8):
-    """Pieces joined to this one: what feeds it, what it feeds, what spends the same thing."""
-    touch, mine = reach(db), collections.defaultdict(set)
+def neighbours(db, node, limit):
+    """Pieces around each term of this one: what feeds it, what it feeds, what spends the same thing. Pieces about little else come first."""
+    touch, names, mine = reach(db), dict(db.execute("select id, name from concept")), collections.defaultdict(set)
     gem = db.execute("select kind from node where id = ?", (node,)).fetchone()[0] == "gem"
     for rel, c in db.execute("select distinct rel, concept from link where node = ?", (node,)):
         mine[rel].add(c)
-    names = dict(db.execute("select id, name from concept"))
     out = []
     for title, rels, other in (("fed by", ("needs", "spends"), ("makes",)), ("feeds", ("makes",), ("needs", "spends")), ("rivals for", ("spends",), ("spends",))):
         for c in sorted({c for r in rels for c in mine[r]}, key=lambda c: (names[c] in BROAD, touch[c])):
@@ -487,12 +383,14 @@ def neighbours(db, node, limit=8):
                 continue
             marks = ",".join("?" * len(other))
             apart = "and n.kind != 'gem'" if gem and names[c] in PRIVATE else ""
-            hits = db.execute(f"""select n.id, n.kind, n.name, max(abs(coalesce(i.own_damage, 0)) + abs(coalesce(i.own_health, 0))) as size from link l join node n on n.id = l.node
-                left join impact i on i.node = n.id and i.side = 'on' and i.kind not in ('main', 'version') and i.own_damage > -99 and i.note != 'main skill lost' where l.concept = ? and l.rel in ({marks}) and n.id != ? and n.kind not in ('concept', 'small', 'modifier', 'monster', 'quest') {apart}
-                group by n.kind, n.name order by size desc""", (c, *other, node)).fetchall()
+            hits = db.execute(f"""select n.kind, n.name, (select count(distinct concept) from link where node = n.id) as width from link l join node n on n.id = l.node
+                where l.concept = ? and l.rel in ({marks}) and n.id != ? and n.kind not in ({ASIDE}) {apart} group by n.kind, n.name order by width, n.name""", (c, *other, node)).fetchall()
             if hits:
                 out.append((title, names[c], len(hits), hits[:limit]))
     return out
+
+
+RELS = ("makes", "causes", "spends", "needs", "scales", "lowers", "blocks")
 
 
 def ask(db, a):
@@ -512,33 +410,20 @@ def tell(db, a, node, kind, name):
     about = {c for c, in db.execute("select distinct c.name from link l join concept c on c.id = l.concept where l.node = ? and l.rel in ('makes', 'spends', 'needs', 'blocks', 'lowers')", (node,))} | {name.lower()}
     for gap in sorted(about & set(GAPS)):
         print("  KNOWN GAP: " + GAPS[gap])
-    print("== measured impact, added alone")
-    rows = impact_of(db, node, a.bench)
-    if not rows:
-        print("no test character could use it" if db.execute("select 1 from impact where node = ?", (node,)).fetchone() else "not measured")
-    if kind == "unique" and rows:
-        print("(a unique is compared with an empty slot, a weapon with the rare. What moved, and the last column, are against the rare it replaced)")
-    for bench, d, h, how, waits, bad, rd, rh, place in rows:
-        still = abs(d) < 0.3 and abs(h) < 0.3 and not how
-        print(f"{bench}\t" + ("unknown: PoB cannot read all of it" if still and (bad or unread) else f"damage {share(d)}\thealth {share(h)}\t{how[:160]}") + (f"\twaits on {waits}" if waits else "") + (f"\t{place}: damage {share(rd)}, health {share(rh)} instead of the rare" if kind == "unique" else ""))
-    versions = db.execute("select bench, name, own_damage, own_health, how from impact where node = ? and kind = 'version' and own_damage > -99" + (" and bench = ?" if a.bench else "") + " group by bench, name having max(own_damage + own_health) order by bench, own_damage + own_health desc", (node, a.bench) if a.bench else (node,)).fetchall()
-    if versions:
-        print("== its versions, each with only that choice on it")
-        for bench, mine in itertools.groupby(versions, key=lambda r: r[0]):
-            mine = list(mine)
-            if max(r[2] for r in mine) - min(r[2] for r in mine) < 0.3 and max(r[3] for r in mine) - min(r[3] for r in mine) < 0.3:
-                print(f"{bench}\tall {len(mine)} the same: damage {share(mine[0][2])}, health {share(mine[0][3])}"); continue
-            print(f"{bench}\t" + "; ".join(f"{n[len(name) + 2:-1]}: damage {share(d)}, health {share(h)}" for _, n, d, h, _ in mine[:4]) + (f"; {len(mine) - 4} more below these" if len(mine) > 4 else ""))
-    print("== more together than apart")
-    shown = {}
-    for bench, x, y, xd, yd, d, extra in db.execute("""select bench, a_name, b_name, a_damage, b_damage, damage, extra from pair where (a = ? or b = ?) and abs(extra) >= 1""" + (" and bench = ?" if a.bench else "") + " order by extra desc", (node, node) + ((a.bench,) if a.bench else ())):
-        other, od, md = (y, yd, xd) if x.lower() == name.lower() else (x, xd, yd)
-        setting = other.endswith(SETTING)
-        shown.setdefault((bench, setting or other, *(round(v, 1) for v in (md, od, d, extra))), []).append(other)
-    for (bench, _, md, od, d, extra), others in list(shown.items())[:a.top]:
-        print(f"{bench}\t{one_of(others)}\talone {share(md)} and {share(od)}, together {share(d)}: {extra:+.1f}% from the pairing")
+    print("== what it does")
+    done = collections.defaultdict(set)
+    for rel, c in db.execute("select distinct l.rel, c.name from link l join concept c on c.id = l.concept where l.node = ? and l.rel != 'mentions'", (node,)):
+        done[rel].add(c)
+    for rel in filter(done.get, RELS):
+        print(f"{rel}\t{'; '.join(sorted(done[rel]))}")
+    if not done:
+        print("no term found in its text: read it")
+    best, total = partners(db, node, a.top)
+    print(f"== closest partners, by what one makes and the other uses: {total}")
+    for other, k, ties in best:
+        print(f"{other}\t{k}\t" + "; ".join(f"{side}: {', '.join(t for _, t in group)}" for side, group in itertools.groupby(ties, key=lambda x: x[0])))
     for title, term, count, hits in neighbours(db, node, a.top):
-        print(f"== {title} {term}: {count} pieces"); print("; ".join(f"{n} ({k}{f', {s:.0f}%' if s >= 1 else ''})" for _, k, n, s in hits))
+        print(f"== {title} {term}: {count} pieces"); print("; ".join(f"{n} ({k})" for k, n, _ in hits))
 
 
 def term(db, a):
@@ -552,46 +437,19 @@ def term(db, a):
         print("  Every skill fills its own pool: a skill below feeds only itself.")
     if db.execute("select 1 from concept where name = ?", (hit[1] + " on you",)).fetchone():
         print(f"  Below is {hit[1]} on enemies. For your own, ask `graph term \"{hit[1]} on you\"`.")
-    for rel in ("makes", "causes", "spends", "needs", "scales", "lowers", "blocks"):
-        rows = db.execute("""select n.id, n.kind, n.name, max(l.how) from link l join node n on n.id = l.node where l.concept = ? and l.rel = ? and n.kind not in ('concept', 'small', 'modifier', 'monster') group by n.kind, n.name""", (hit[0], rel)).fetchall()
-        rows = sorted(((max([abs(x[1]) + abs(x[2]) for x in impact_of(db, r[0], a.bench)] or [0]), r) for r in rows), key=lambda x: (-x[0], x[1][2]))
+    for rel in RELS:
+        rows = db.execute("""select n.kind, n.name, max(l.how), (select count(distinct concept) from link where node = n.id) as width from link l join node n on n.id = l.node where l.concept = ? and l.rel = ? and n.kind not in ('concept', 'small', 'modifier', 'monster') group by n.kind, n.name order by width, n.name""", (hit[0], rel)).fetchall()        # pieces about little else come first
         print(f"== {rel} it: {len(rows)}")
-        for size, (node, kind, name, how) in rows[:a.top]:
-            print(f"{name}\t{kind}\t{spread(db, node, a.bench)}\t{how[:150]}")
-
-
-SETTING = " (setting)"
+        for kind, name, how, _ in rows[:a.top]:
+            print(f"{name}\t{kind}\t{how[:150]}")
+        if len(rows) > a.top:
+            print(f"and {len(rows) - a.top} more: --top {len(rows)} shows them all")
 
 
 def one_of(names):
     """Settings that do the same, such as Chilled and Chilled Ground, as one."""
     names = sorted(set(names), key=lambda n: (not n.startswith("Is the enemy"), len(n), n))
     return names[0] + (f", or {len(names) - 1} more settings that do the same" if len(names) > 1 else "")
-
-
-def pairs(db, a):
-    """The strongest pairings on each test character: first two pieces, then a piece and a state the build has to cause."""
-    for bench, in db.execute("select name from bench" + (" where name = ?" if a.bench else ""), (a.bench,) if a.bench else ()).fetchall():
-        hidden, lists = set(), ({}, {})
-        for x, y, xd, yd, d, extra in db.execute("select a_name, b_name, a_damage, b_damage, damage, extra from pair where bench = ? and damage > 3 and extra >= 1 order by extra desc", (bench,)):
-            # one strong piece would fill the list with its partners; `graph ask` shows them all
-            if {x.lower(), y.lower()} & INFLATED:
-                hidden.update(n for n in (x, y) if n.lower() in INFLATED); continue
-            if y.endswith(SETTING):
-                x, y, xd, yd = y, x, yd, xd
-            state = x.endswith(SETTING)
-            lists[state].setdefault((state or x, y, *(round(v, 1) for v in (xd, yd, d, extra))), []).append(x)
-        for title, rows in zip((bench, bench + ", with a state the build has to cause"), lists):
-            print("== " + title)
-            uses, left = collections.Counter(), a.top
-            for (_, y, xd, yd, d, extra), others in rows.items():
-                x = one_of(others)
-                if not left or max(uses[x], uses[y]) >= 2:
-                    continue
-                uses.update((x, y)); left -= 1
-                print(f"{extra:+.1f}%\t{x} + {y}\talone {share(xd)} and {share(yd)}, together {share(d)}")
-        if hidden:
-            print("(left out, because PoB rates them too high: " + ", ".join(sorted(hidden)) + ". `graph ask` shows their pairs)")
 
 
 def path(db, a):
@@ -625,13 +483,7 @@ def view(db, a):
     links = [r for r in db.execute("select distinct node, rel, concept from link where rel not in ('mentions', 'causes')") if r[0] in nodes]
     used = {c for _, _, c in links}
     terms = {i: [n, about[:700], GAPS.get(n, "")] for i, n, about in db.execute("select id, name, about from concept") if i in used}
-    top = {}
-    for r in db.execute("select node, bench, round(own_damage, 1), round(own_health, 1), substr(how, 1, 140), waits, max(own_damage + own_health) from impact where side = 'on' and kind not in ('main', 'version') and node is not null and own_damage > -99 and note != 'main skill lost' group by node, bench"):
-        if r[0] in nodes:
-            top[r[0], r[1]] = r[:6]
-    data = dict(private=sorted(PRIVATE), broad=sorted(BROAD), nodes=nodes, terms=terms, links=links, impact=list(top.values()), start=a.name or "Frenzy Charge", meta=dict(db.execute("select key, value from meta")),
-                benches=db.execute("select name, skill from bench order by name").fetchall(),
-                pairs=db.execute("select bench, a, b, a_name, b_name, round(a_damage, 1), round(b_damage, 1), round(damage, 1), round(extra, 1) from pair where extra >= 1 and damage > 1").fetchall())
+    data = dict(private=sorted(PRIVATE), broad=sorted(BROAD), nodes=nodes, terms=terms, links=links, start=a.name or "Frenzy Charge", meta=dict(db.execute("select key, value from meta")))
     page = open(os.path.join(HERE, "graph.html"), encoding="utf8").read()
     # "<" cannot end the script early when it is written as an escape
     out = a.out or "poe2-graph.html"
@@ -696,12 +548,11 @@ def check(db, a):
 
 
 def gephi(db, a):
-    """The whole graph as a GEXF file, for Gephi and other graph programs. Colour, size and filter there by kind, damage, health or helps."""
+    """The whole graph as a GEXF file, for Gephi and other graph programs. Colour and filter there by kind."""
     import xml.etree.ElementTree as ET
     root = ET.Element("gexf", xmlns="http://gexf.net/1.3", version="1.3")
     body = ET.SubElement(root, "graph", defaultedgetype="directed")
-    fields = [("kind", "string"), ("damage", "double"), ("health", "double"), ("helps", "integer")]
-    for side, names in (("node", fields), ("edge", [("relation", "string")])):
+    for side, names in (("node", [("kind", "string")]), ("edge", [("relation", "string")])):
         box = ET.SubElement(body, "attributes", {"class": side})
         for i, (name, kind) in enumerate(names):
             ET.SubElement(box, "attribute", id=str(i), title=name, type=kind)
@@ -717,8 +568,7 @@ def gephi(db, a):
 
     kept = set()
     for i, kind, name in db.execute("select id, kind, name from node where kind not in ('concept', 'monster', 'quest')").fetchall():
-        rows = impact_of(db, i, a.bench)
-        add(nodes, "node", [kind, round(middle([r[1] for r in rows]), 1) if rows else None, round(middle([r[2] for r in rows]), 1) if rows else None, sum(max(r[1], r[2]) > 1 for r in rows) if rows else None], id=f"n{i}", label=name)
+        add(nodes, "node", [kind], id=f"n{i}", label=name)
         kept.add(i)
     for i, name in db.execute("select id, name from concept where id in (select concept from link where rel != 'mentions')").fetchall():
         add(nodes, "node", ["term"], id=f"t{i}", label=name)
@@ -727,18 +577,16 @@ def gephi(db, a):
         if node in kept:
             ends = (f"n{node}", f"t{c}") if rel in ("makes", "scales", "blocks") else (f"t{c}", f"n{node}")
             add(edges, "edge", [rel], id=count, source=ends[0], target=ends[1], weight=1); count += 1
-    for x, y, extra in db.execute("select a, b, max(extra) from pair where extra >= 3 and a is not null and b is not null and a != b group by a, b").fetchall():
-        add(edges, "edge", ["pair"], id=count, source=f"n{x}", target=f"n{y}", weight=round(1 + min(extra, 300) / 10, 2)); count += 1
     out = a.out or "poe2-graph.gexf"
     ET.ElementTree(root).write(out, encoding="utf-8", xml_declaration=True)
     print(f"{out}: {os.path.getsize(out) / 1e6:.1f} MB, {len(kept)} pieces, {count} links")
 
 
-QUESTIONS = {"ask": ask, "term": term, "pairs": pairs, "path": path, "check": check, "view": view, "export": gephi}
+QUESTIONS = {"ask": ask, "term": term, "path": path, "check": check, "view": view, "export": gephi}
 
 
 def main(argv=None, lab=None, work=None):
-    p = argparse.ArgumentParser(prog="graph", description="What affects what in Path of Exile 2, and by how much.")
+    p = argparse.ArgumentParser(prog="graph", description="What affects what in Path of Exile 2, and how.")
     if not lab:
         p.add_argument("--lab", required=True, help="the scripts folder of poe2-build-lab")
     s = p.add_subparsers(dest="what", required=True)
@@ -748,26 +596,21 @@ def main(argv=None, lab=None, work=None):
         c.add_argument("--db", help="another graph file")
         if "name" in flags:
             c.add_argument("name", nargs="+")
-        if "bench" in flags:
-            c.add_argument("--bench", help="one test character")
         if "top" in flags:
             c.add_argument("--top", type=int, default=8)
         if "out" in flags:
             c.add_argument("-o", "--out")
         return c
 
-    c = add("build", "measure everything and write the graph, about three minutes")
-    c.add_argument("--bench", help="only these test characters, comma separated, or `none` for links without numbers")
-    c.add_argument("-b", "--build", help="also measure this character, as `mine`"); c.add_argument("-s", "--state")
-    add("ask", "one piece: its impact, its best partners, what feeds it and what it feeds", "name", "bench", "top")
-    add("term", "one game term, such as Rage: what makes, causes, spends, needs or blocks it", "name", "bench", "top")
-    add("pairs", "pieces that do more together than apart", "bench", "top")
+    add("build", "read the whole game and write the graph, under a minute")
+    add("ask", "one piece: what it does, its closest partners, what feeds it and what it feeds", "name", "top")
+    add("term", "one game term, such as Rage: what makes, causes, spends, needs or blocks it", "name", "top")
     add("path", "the chain of makes and needs from one piece to another", "name").add_argument("--to", required=True, nargs="+")
     c = add("check", "a whole build: joints with one side missing, and settings that are off although the build can cause them")
     c.add_argument("-b", "--build", required=True); c.add_argument("-s", "--state")
     s.add_parser("guide", help="how to read the answers, and where they are weak")
     add("view", "write a page to search, click and fly through", "out").add_argument("name", nargs="*", help="the piece or term to open on")
-    add("export", "write a GEXF file for Gephi and similar programs", "bench", "out")
+    add("export", "write a GEXF file for Gephi and similar programs", "out")
     a = p.parse_args(argv)
     for k in {"name", "to"} & set(vars(a)):
         setattr(a, k, " ".join(getattr(a, k)))        # a name of several words works without quotes too
@@ -779,7 +622,7 @@ def main(argv=None, lab=None, work=None):
     if a.what == "build":
         return build(a, work)
     if not os.path.exists(a.db):
-        sys.exit("No graph yet. Run `graph build` first; it takes about three minutes.")
+        sys.exit("No graph yet. Run `graph build` first; it takes under a minute.")
     QUESTIONS[a.what](sqlite3.connect(a.db), a)
 
 

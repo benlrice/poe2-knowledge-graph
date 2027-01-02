@@ -28,7 +28,7 @@ def run(*args):
 
 with tempfile.TemporaryDirectory() as tmp:
     at = lambda name: os.path.join(tmp, name)
-    built = run("build", "--bench", "none", "--db", at("g.db"))
+    built = run("build", "--db", at("g.db"))
     check("the graph is built", os.path.exists(at("g.db")), built[-600:])
     db = sqlite3.connect(at("g.db"))
     for name, rel, term in LINKS:
@@ -44,19 +44,14 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a path goes through the piece that changes one term into another", "Elemental Equilibrium makes fire infusion" in answer, answer[:400])
     answer = run("term", "Rage", "--db", at("g.db"))
     check("a term lists makers and spenders", re.search(r"== makes it: [1-9]", answer) and "== spends it" in answer, answer[:300])
-    # a few measurements by hand: this build has none
-    db = sqlite3.connect(at("g.db"))
-    morior = graph.pick(db, "Morior Invictus")[0]
-    row = lambda kind, name, d: ("slam", "on", kind, "Body Armour", name, morior, d, 0, "", "", "", "", d, 0)
-    db.executemany(f"insert into impact values ({','.join('?' * 14)})", [row("unique", "Morior Invictus", 5), row("version", "Morior Invictus (Life)", 1), row("version", "Morior Invictus (Spirit)", 2)])
-    db.execute("insert into bench(name) values ('slam')")
-    db.executemany(f"insert into pair values ({','.join('?' * 12)})", [("slam", 1, 2, a, b, 0, 0, 60, x, 0, 0, "") for a, b, x in (("Pounce", "Wardbound Minions", 60), ("Herald of Ash", "Infernalist", 20), ("Is the enemy Chilled? (setting)", "Asphyxia's Wrath", 30), ("Is the enemy on Chilled Ground? (setting)", "Asphyxia's Wrath", 30))])
-    db.commit(); db.close()
+    answer = run("ask", "Eviscerate", "--db", at("g.db"))
+    check("a piece lists what it does", "spends\tfrenzy charge" in answer, answer[:900])
+    close = answer.split("== closest partners", 1)[-1].split("\n== ", 1)[0]
+    check("its closest partners make what it uses", "Engage\tgem\tfeeds it: frenzy charge" in close, close)
+    answer = run("ask", "Hammer of the Gods", "--db", at("g.db")).split("== closest partners", 1)[-1].split("\n== ", 1)[0]
+    check("a skill's own Glory joins it to no other skill", "\tgem\tfeeds it: glory" not in answer, answer)
     answer = run("ask", "Morior Invictus", "--db", at("g.db"))
-    check("each version of a unique has its own row, best first", "slam\tSpirit: damage +2.0%" in answer and "slam\tdamage +5.0%" in answer, answer[:900])
-    answer = run("pairs", "--db", at("g.db"))
-    check("best pairs leave out what PoB rates too high", "Herald of Ash" in answer and "Pounce +" not in answer and "left out" in answer, answer[:600])
-    check("settings that do the same are one row, apart from the pairs of pieces", "or 1 more settings" in answer and answer.index("Herald of Ash") < answer.index("state the build has to cause") < answer.index("Asphyxia"), answer[:600])
+    check("a unique names its versions", "version: Spirit" in answer or "(version" in answer, answer[:900])
     answer = run("ask", "Devastation", "--db", at("g.db"))
     check("two notables of one name are both shown", "additional Fissure" in answer and "Attack Area Damage" in answer, answer[:600])
     check("the guide prints", "# Reading the answers" in run("guide"))

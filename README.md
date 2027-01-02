@@ -1,8 +1,10 @@
 # PoE2 knowledge graph
 
-What affects what in Path of Exile 2, by how much, and how. Every gem, support, unique, passive, ascendancy node, rune, modifier and base is linked to what it makes, spends and needs, and its impact is measured with Path of Building's own engine on eleven test characters.
+What affects what in Path of Exile 2, and how. Every gem, support, unique, passive, ascendancy node, rune, modifier and base is linked to what it makes, spends, needs, scales, lowers and blocks.
 
-It is built **on your computer** in about three minutes. This project holds the builder, not the data.
+It says what a piece affects. How much depends on the build, so the build lab measures that on yours.
+
+It is built **on your computer** in under a minute. This project holds the builder, not the data.
 
 ## Use it
 
@@ -25,13 +27,12 @@ It needs Python 3.9 or newer. The engine comes from the lab.
 |---|---|
 | What makes Rage, and what spends it? | `term Rage` |
 | What does this piece do, and what goes with it? | `ask "War Banner"` |
-| Which pairs beat the sum of their parts? | `pairs --bench spell` |
 | How does one piece lead to another? | `path "Engage" --to "Eviscerate"` |
 | Does my whole build join up? | `check -b build.xml -s state.lua` |
 | Let me look around | `view -o poe2-graph.html` |
 | Open it in Gephi | `export -o poe2-graph.gexf` |
 
-[docs/reading.md](docs/reading.md) explains what the answers mean and where they are weak. Read it before trusting a number.
+[docs/reading.md](docs/reading.md) explains what the answers mean and where they are weak.
 
 ## The page
 
@@ -43,7 +44,6 @@ It needs Python 3.9 or newer. The engine comes from the lab.
 |---|---|
 | `graph.py` | the builder, the questions and the command line |
 | `entities.lua` | lists everything Path of Building knows |
-| `benches.lua` | the test characters |
 | `graph.html` | the page `view` fills in |
 
 Changes go through pull requests: run `python tests/test_reading.py` and `python tests/test_graph.py --lab PATH` first. When a sentence is read wrongly, add it to `tests/test_reading.py` before changing a rule.
