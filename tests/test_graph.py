@@ -40,6 +40,18 @@ with tempfile.TemporaryDirectory() as tmp:
     db.close()
     answer = run("term", "Rage", "--db", at("g.db"))
     check("a term lists makers and spenders", re.search(r"== makes it: [1-9]", answer) and "== spends it" in answer, answer[:300])
+    # a few measurements by hand: this build has none
+    db = sqlite3.connect(at("g.db"))
+    morior = graph.pick(db, "Morior Invictus")[0]
+    row = lambda kind, name, d: ("slam", "on", kind, "Body Armour", name, morior, d, 0, "", "", "", "", d, 0)
+    db.executemany(f"insert into impact values ({','.join('?' * 14)})", [row("unique", "Morior Invictus", 5), row("version", "Morior Invictus (Life)", 1), row("version", "Morior Invictus (Spirit)", 2)])
+    db.execute("insert into bench(name) values ('slam')")
+    db.executemany(f"insert into pair values ({','.join('?' * 12)})", [("slam", 1, 2, a, b, 0, 0, 60, x, 0, 0, "") for a, b, x in (("Pounce", "Wardbound Minions", 60), ("Herald of Ash", "Infernalist", 20))])
+    db.commit(); db.close()
+    answer = run("ask", "Morior Invictus", "--db", at("g.db"))
+    check("each version of a unique has its own row, best first", "slam\tSpirit: damage +2.0%" in answer and "slam\tdamage +5.0%" in answer, answer[:900])
+    answer = run("pairs", "--db", at("g.db"))
+    check("best pairs leave out what PoB rates too high", "Herald of Ash" in answer and "Pounce +" not in answer and "left out" in answer, answer[:600])
     check("the guide prints", "# Reading the answers" in run("guide"))
     answer = run("ask", "War Banner", "--db", at("g.db"))
     check("a banner shows its Glory cost and the setting it needs", "Requires 100 Glory" in answer and "Banner Planted" in answer, answer[:500])

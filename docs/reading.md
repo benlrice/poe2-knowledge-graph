@@ -7,6 +7,7 @@
 - **A unique** is compared with an empty slot, so its own worth shows. `graph ask` adds the change against the plain rare it replaced; a weapon can only be compared that way.
 - **PoB SETTINGS** lists what the engine assumes by itself, often a full stack, and what it leaves off: a banner measures as nothing until the build says it is placed. Set both to what the character really reaches, then measure.
 - **Bonus from the pairing** is what two pieces do together beyond multiplying their separate gains. Near zero means they simply multiply. Negative means they compete for the same thing.
+- **Its versions**: some uniques drop with one of several lines. The main rows hold the default version; the versions block measures each choice alone, next to the lines every copy has.
 - **PoB HAS NO RULE FOR** quotes the lines of a gem that the engine shows and does nothing with. The gem is worth at least what was measured, unless the line is a drawback.
 - **Unknown** means Path of Building cannot read all of the text. It is never zero: judge that piece by its words.
 - **Waits on** names a state the test character was not in. Its number is for the state being off.
